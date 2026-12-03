@@ -84,7 +84,7 @@ Commits go through husky + lint-staged (Prettier then ESLint on staged files). N
 
   See `documentation.md` in the module — it also documents, in section 7, exactly what the single-instance assumption costs and what multi-instance would require.
 
-- `commands/` — `nest-commander` CLI commands (`create-superuser`, `stripe-sync`). Entry point is `src/cli.ts`. `stripe-sync` lives in `StripeCommandsModule`, registered only when Stripe is enabled.
+- `commands/` — `nest-commander` CLI commands (`create-superuser`, `create-e2e-user`, `stripe-sync`). Entry point is `src/cli.ts`. `create-e2e-user` gets or creates an `e2e-*` account with the known password `E2E_PASSWORD`, for the e2e skills of the infra repo; it refuses to run in production. `stripe-sync` lives in `StripeCommandsModule`, registered only when Stripe is enabled.
 - `health.controller.ts` — `GET /health` (liveness) and `GET /health/ready` (readiness: pings Postgres and the three Redis clients with a 1s timeout).
 
 **Cross-cutting** (outside `src/modules/`):
