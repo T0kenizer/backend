@@ -14,6 +14,7 @@ import { GameRuntimeController } from '@modules/game-core/game-runtime.controlle
 import { GameRuntimeGateway } from '@modules/game-core/game-runtime.gateway';
 import { GameRuntimeService } from '@modules/game-core/game-runtime.service';
 import { GameSessionsService } from '@modules/game-core/game-sessions.service';
+import { GameStateService } from '@modules/game-core/game-state.service';
 import { GameTokensService } from '@modules/game-core/game-tokens.service';
 import { RedisModule } from '@modules/redis/redis.module';
 import { UsersModule } from '@modules/users/users.module';
@@ -40,6 +41,7 @@ import { JwtModule } from '@nestjs/jwt';
   controllers: [GameRuntimeController],
   providers: [
     GameRuntimeService,
+    GameStateService,
     GameRuntimeGateway,
     GameRoomsService,
     GameSessionsService,

@@ -4,16 +4,22 @@ import {
   Collection,
   Entity,
   Enum,
+  Index,
   ManyToOne,
   OneToMany,
   PrimaryKey,
   Property,
 } from '@mikro-orm/core';
+import type { GameSessionState } from '@modules/game-core/runtime/runtime.state';
 import { GameSessionStatus, type GameConfig } from '@tokenizer/shared/types';
 import { isGameOver } from '@tokenizer/shared/utils/games.utils';
 
 @Entity({
   tableName: 'game_sessions',
+})
+@Index({
+  name: 'idx_game_sessions_owner_status',
+  properties: ['owner', 'status'],
 })
 export class GameSession {
   @PrimaryKey({
@@ -58,6 +64,14 @@ export class GameSession {
   participants = new Collection<GameParticipant>(this);
 
   @Property({
+    name: 'runtime_state',
+    type: 'jsonb',
+    nullable: true,
+    lazy: true,
+  })
+  runtimeState: Nullable<GameSessionState> = null;
+
+  @Property({
     name: 'last_activity_at',
     type: 'timestamptz',
     nullable: false,
@@ -72,6 +86,15 @@ export class GameSession {
     onCreate: () => new Date(),
   })
   readonly createdAt: Date = new Date();
+
+  @Property({
+    name: 'updated_at',
+    type: 'timestamptz',
+    nullable: false,
+    defaultRaw: 'now()',
+    onUpdate: () => new Date(),
+  })
+  updatedAt: Date = new Date();
 
   @Property({
     name: 'closed_at',

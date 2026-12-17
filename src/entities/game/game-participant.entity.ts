@@ -97,6 +97,7 @@ export class GameParticipant {
     type: 'varchar',
     nullable: true,
   })
+  @Index({ name: 'idx_game_participants_claimed_by' })
   claimedBy: Nullable<string> = null;
 
   @Property({
@@ -105,4 +106,13 @@ export class GameParticipant {
     nullable: true,
   })
   claimedAt: Nullable<Date> = null;
+
+  @Property({
+    name: 'updated_at',
+    type: 'timestamptz',
+    nullable: false,
+    defaultRaw: 'now()',
+    onUpdate: () => new Date(),
+  })
+  updatedAt: Date = new Date();
 }
