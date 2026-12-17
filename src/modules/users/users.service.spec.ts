@@ -152,4 +152,60 @@ describe(UsersService.name, () => {
       );
     });
   });
+
+  describe('create', () => {
+    const data = {
+      username: 'player',
+      email: 'user@example.com',
+      password: 'S3cret!',
+    };
+
+    it('should refuse a banned username', async () => {
+      await expect(
+        service.create({ ...data, username: 'me' }),
+      ).rejects.toBeInstanceOf(FieldBadRequestException);
+
+      expect(usersRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('should refuse a username already in use', async () => {
+      findOneReturns((w) => w.username === 'player', makeUser());
+
+      await expect(service.create(data)).rejects.toBeInstanceOf(
+        FieldConflictException,
+      );
+    });
+
+    it('should refuse an email already in use', async () => {
+      findOneReturns((w) => w.email === 'user@example.com', makeUser());
+
+      await expect(service.create(data)).rejects.toBeInstanceOf(
+        FieldConflictException,
+      );
+    });
+
+    it('should store a bcrypt hash, never the plain password', async () => {
+      const user = await service.create(data);
+
+      expect(user.password).not.toBe('S3cret!');
+      expect(bcrypt.compareSync('S3cret!', user.password as string)).toBe(true);
+      expect(em.flush).toHaveBeenCalled();
+    });
+
+    it('should send a confirmation to an unconfirmed account', async () => {
+      const user = await service.create(data);
+
+      expect(accountConfirmationsService.sendConfirmation).toHaveBeenCalledWith(
+        user,
+      );
+    });
+
+    it('should not send a confirmation to an account created confirmed', async () => {
+      await service.create({ ...data, confirmedAt: new Date() });
+
+      expect(
+        accountConfirmationsService.sendConfirmation,
+      ).not.toHaveBeenCalled();
+    });
+  });
 });
