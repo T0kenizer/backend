@@ -1,0 +1,130 @@
+import {
+  FieldBadRequestException,
+  FieldConflictException,
+} from '@/exceptions/field.exceptions';
+import type { User } from '@entities/user.entity';
+import type { EntityRepository } from '@mikro-orm/core';
+import type { AccountConfirmationsService } from '@modules/account-confirmations/account-confirmations.service';
+import type { FilesService } from '@modules/files/files.service';
+import type { MailService } from '@modules/mail/mail.service';
+import { UsersService } from '@modules/users/users.service';
+import { Logger, NotFoundException } from '@nestjs/common';
+import { FileStatus } from '@tokenizer/shared/types';
+import bcrypt from 'bcrypt';
+
+type Where = Record<string, unknown>;
+
+describe(UsersService.name, () => {
+  let service: UsersService;
+  let em: { flush: jest.Mock };
+  let usersRepository: {
+    getEntityManager: jest.Mock;
+    findOne: jest.Mock<Promise<Nullable<User>>, [Where, unknown?]>;
+    create: jest.Mock<User, [Record<string, unknown>]>;
+  };
+  let mailService: {
+    sendEmailChanged: jest.Mock<Promise<void>, [string, string]>;
+    sendPasswordChanged: jest.Mock<Promise<void>, [string]>;
+  };
+  let accountConfirmationsService: {
+    sendConfirmation: jest.Mock<Promise<void>, [User]>;
+  };
+  let filesService: {
+    findFileByUuid: jest.Mock;
+    create: jest.Mock;
+  };
+
+  const makeUser = (overrides: Record<string, unknown> = {}) =>
+    ({
+      uuid: 'user-uuid',
+      username: 'player',
+      email: 'user@example.com',
+      password: undefined,
+      confirmedAt: undefined,
+      ...overrides,
+    }) as unknown as User;
+
+  /** Make findOne answer only for the given matcher, null otherwise. */
+  const findOneReturns = (match: (where: Where) => boolean, user: User) =>
+    usersRepository.findOne.mockImplementation((where: Where) =>
+      Promise.resolve(match(where) ? user : null),
+    );
+
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+    em = { flush: jest.fn().mockResolvedValue(undefined) };
+    usersRepository = {
+      getEntityManager: jest.fn().mockReturnValue(em),
+      findOne: jest
+        .fn<Promise<Nullable<User>>, [Where, unknown?]>()
+        .mockResolvedValue(null),
+      create: jest.fn((data: Record<string, unknown>) => makeUser(data)),
+    };
+    mailService = {
+      sendEmailChanged: jest
+        .fn<Promise<void>, [string, string]>()
+        .mockResolvedValue(undefined),
+      sendPasswordChanged: jest
+        .fn<Promise<void>, [string]>()
+        .mockResolvedValue(undefined),
+    };
+    accountConfirmationsService = {
+      sendConfirmation: jest
+        .fn<Promise<void>, [User]>()
+        .mockResolvedValue(undefined),
+    };
+    filesService = { findFileByUuid: jest.fn(), create: jest.fn() };
+
+    service = new UsersService(
+      usersRepository as unknown as EntityRepository<User>,
+      mailService as unknown as MailService,
+      accountConfirmationsService as unknown as AccountConfirmationsService,
+      filesService as unknown as FilesService,
+    );
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  describe('validateUser', () => {
+    const hash = bcrypt.hashSync('S3cret!', 4);
+
+    it('should look the user up by username or email', async () => {
+      await service.validateUser('player', 'S3cret!');
+
+      expect(usersRepository.findOne).toHaveBeenCalledWith({
+        $or: [{ username: 'player' }, { email: 'player' }],
+      });
+    });
+
+    it('should return the user when the password matches', async () => {
+      const user = makeUser({ password: hash });
+      usersRepository.findOne.mockResolvedValue(user);
+
+      await expect(service.validateUser('player', 'S3cret!')).resolves.toBe(
+        user,
+      );
+    });
+
+    it('should return null on a wrong password', async () => {
+      usersRepository.findOne.mockResolvedValue(makeUser({ password: hash }));
+
+      await expect(service.validateUser('player', 'wrong')).resolves.toBeNull();
+    });
+
+    it('should return null for an unknown login', async () => {
+      await expect(
+        service.validateUser('nobody', 'S3cret!'),
+      ).resolves.toBeNull();
+    });
+
+    it('should return null for a Google-only account (no password)', async () => {
+      usersRepository.findOne.mockResolvedValue(makeUser());
+
+      await expect(
+        service.validateUser('player', 'S3cret!'),
+      ).resolves.toBeNull();
+    });
+  });
+});
