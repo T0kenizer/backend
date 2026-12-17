@@ -139,4 +139,37 @@ describe(BettingRound.name, () => {
       expect(betting.nextActor).toBeNull();
     });
   });
+
+  describe('commit', () => {
+    it('should move chips from the stack to the round, up to the total', () => {
+      const order = seats(100, 100);
+      const betting = round(order);
+
+      expect(betting.commit(order[0], 30)).toBe(30);
+      expect(betting.commit(order[0], 50)).toBe(20);
+
+      expect(order[0].balance).toBe(50);
+      expect(betting.committedBy('a')).toBe(50);
+    });
+
+    it('should not move anything when the total is already reached', () => {
+      const order = seats(100, 100);
+      const betting = round(order);
+      betting.commit(order[0], 40);
+
+      expect(betting.commit(order[0], 20)).toBe(0);
+      expect(order[0].balance).toBe(60);
+    });
+
+    it('should cap at the stack and mark the seat all in', () => {
+      const order = seats(25, 100);
+      const betting = round(order);
+
+      expect(betting.commit(order[0], 100)).toBe(25);
+
+      expect(order[0].balance).toBe(0);
+      expect(order[0].status).toBe(ParticipantStatus.AllIn);
+      expect(betting.committedBy('a')).toBe(25);
+    });
+  });
 });
