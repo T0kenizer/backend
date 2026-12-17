@@ -221,4 +221,56 @@ describe(AccountConfirmationsService.name, () => {
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
   });
+
+  describe('applyConfirmation', () => {
+    it('should confirm the account, mark the token used and notify', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-17T10:00:00Z') });
+      const token = storedToken();
+      tokenRepository.findOne.mockResolvedValue(token);
+
+      await service.applyConfirmation('raw');
+
+      expect(token.user.confirmedAt).toEqual(new Date('2026-12-17T10:00:00Z'));
+      expect(token.usedAt).toEqual(new Date('2026-12-17T10:00:00Z'));
+      expect(em.flush).toHaveBeenCalled();
+      expect(mailService.sendAccountConfirmed).toHaveBeenCalledWith(
+        'user@example.com',
+      );
+    });
+
+    it('should still confirm when the notice mail fails', async () => {
+      const token = storedToken();
+      tokenRepository.findOne.mockResolvedValue(token);
+      mailService.sendAccountConfirmed.mockRejectedValue(new Error('SMTP'));
+
+      await expect(service.applyConfirmation('raw')).resolves.toBeUndefined();
+
+      expect(token.user.confirmedAt).toBeInstanceOf(Date);
+      expect(Logger.prototype.error).toHaveBeenCalled();
+    });
+
+    it('should not confirm anything with a token of another user', async () => {
+      const token = storedToken();
+      tokenRepository.findOne.mockResolvedValue(token);
+
+      await expect(
+        service.applyConfirmation('raw', makeUser({ uuid: 'someone-else' })),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(token.user.confirmedAt).toBeUndefined();
+      expect(em.flush).not.toHaveBeenCalled();
+    });
+
+    it('should not confirm anything with an expired token', async () => {
+      const token = storedToken({ expiresAt: new Date(Date.now() - 1) });
+      tokenRepository.findOne.mockResolvedValue(token);
+
+      await expect(service.applyConfirmation('raw')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+
+      expect(token.user.confirmedAt).toBeUndefined();
+      expect(mailService.sendAccountConfirmed).not.toHaveBeenCalled();
+    });
+  });
 });
