@@ -2,15 +2,38 @@ import type { File } from '@entities/file.entity';
 import { GameParticipant } from '@entities/game/game-participant.entity';
 import { GameSession } from '@entities/game/game-session.entity';
 import { User } from '@entities/user.entity';
-import { EntityRepository, ref } from '@mikro-orm/core';
+import { ref } from '@mikro-orm/core';
 import { InjectRepository } from '@mikro-orm/nestjs';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { EntityManager, EntityRepository } from '@mikro-orm/postgresql';
 import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  ACTIVE_GAME_STATUSES,
+  LIST_GAMES_DEFAULT_SORT,
+  TERMINAL_GAME_STATUSES,
+} from '@tokenizer/shared/constants/games.constants';
+import {
+  GameListScope,
+  GameListSortField,
   GameSessionStatus,
   ParticipantRole,
   type GameConfig,
+  type ListMyGamesQuery,
 } from '@tokenizer/shared/types';
+import { orderByOf, type SortColumns } from '@utils/list.utils';
 import { z } from 'zod';
+
+const GAME_SORT_COLUMNS: SortColumns<GameListSortField, GameSession> = {
+  [GameListSortField.Name]: 'name',
+  [GameListSortField.Status]: 'status',
+  [GameListSortField.CreatedAt]: 'createdAt',
+  [GameListSortField.LastActivityAt]: 'lastActivityAt',
+  [GameListSortField.ClosedAt]: 'closedAt',
+};
 
 @Injectable()
 export class GameSessionsService {
@@ -22,6 +45,70 @@ export class GameSessionsService {
   ) {}
 
   public async create(
+    owner: User,
+    config: GameConfig,
+    name: string,
+    maxActive: number = Infinity,
+  ): Promise<{ session: GameSession; participants: GameParticipant[] }> {
+    if (maxActive === Infinity) return this.insert(owner, config, name);
+
+    let fork: Optional<EntityManager>;
+    try {
+      return await this.gameSessionsRepository
+        .getEntityManager()
+        .transactional(async (em) => {
+          fork = em;
+          await em.execute('select pg_advisory_xact_lock(hashtext(?))', [
+            `game-quota:${owner.uuid}`,
+          ]);
+          const active = await this.countActive(owner.uuid);
+          if (active >= maxActive) {
+            throw new ForbiddenException(
+              `Your plan allows ${maxActive} games at once; finish or abandon one to start another`,
+            );
+          }
+          return this.insert(owner, config, name);
+        });
+    } finally {
+      // The new rows outlive the transaction: see `GameStateService.withRoom`.
+      fork?.resetTransactionContext();
+    }
+  }
+
+  public async countActive(ownerUuid: string): Promise<number> {
+    return this.gameSessionsRepository.count({
+      owner: ownerUuid,
+      status: { $in: [...ACTIVE_GAME_STATUSES] },
+    });
+  }
+
+  public async listForUser(
+    userUuid: string,
+    { scope, offset, limit, ...sort }: ListMyGamesQuery,
+  ): Promise<{ items: GameSession[]; total: number }> {
+    const statuses: GameSessionStatus[] =
+      scope === GameListScope.Active
+        ? [...ACTIVE_GAME_STATUSES]
+        : scope === GameListScope.Ended
+          ? [...TERMINAL_GAME_STATUSES]
+          : Object.values(GameSessionStatus);
+
+    const [items, total] = await this.gameSessionsRepository.findAndCount(
+      {
+        status: { $in: statuses },
+        $or: [{ owner: userUuid }, { participants: { claimedBy: userUuid } }],
+      },
+      {
+        populate: ['participants', 'participants.avatar', 'owner'],
+        orderBy: orderByOf(sort, GAME_SORT_COLUMNS, LIST_GAMES_DEFAULT_SORT),
+        offset,
+        limit,
+      },
+    );
+    return { items, total };
+  }
+
+  private async insert(
     owner: User,
     config: GameConfig,
     name: string,
@@ -82,13 +169,17 @@ export class GameSessionsService {
     return participant;
   }
 
-  public async getGameSessionByUuid(uuid: string): Promise<GameSession> {
+  /** With `refresh`, re-reads the row even if the context already holds it. */
+  public async getGameSessionByUuid(
+    uuid: string,
+    { refresh = false }: { refresh?: boolean } = {},
+  ): Promise<GameSession> {
     if (!z.uuid().safeParse(uuid).success)
       throw new NotFoundException('Game session not found');
 
     const session = await this.gameSessionsRepository.findOne(
       { uuid },
-      { populate: ['participants.avatar', 'owner'] },
+      { populate: ['participants.avatar', 'owner', 'runtimeState'], refresh },
     );
 
     if (!session) throw new NotFoundException('Game session not found');
@@ -143,12 +234,6 @@ export class GameSessionsService {
       const balance = balances.get(participant.uuid);
       if (balance !== undefined) participant.balance = balance;
     }
-    session.lastActivityAt = new Date();
-    await this.gameSessionsRepository.getEntityManager().flush();
-  }
-
-  public async touch(session: GameSession): Promise<void> {
-    session.lastActivityAt = new Date();
     await this.gameSessionsRepository.getEntityManager().flush();
   }
 
@@ -157,7 +242,6 @@ export class GameSessionsService {
     status: GameSessionStatus,
   ): Promise<GameSession> {
     session.status = status;
-    session.lastActivityAt = new Date();
     await this.gameSessionsRepository.getEntityManager().flush();
 
     return session;
@@ -169,7 +253,6 @@ export class GameSessionsService {
   ): Promise<GameSession> {
     session.status = status;
     session.closedAt = new Date();
-    session.lastActivityAt = new Date();
     await this.gameSessionsRepository.getEntityManager().flush();
 
     return session;
