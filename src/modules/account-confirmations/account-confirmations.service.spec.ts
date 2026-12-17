@@ -173,4 +173,52 @@ describe(AccountConfirmationsService.name, () => {
       );
     });
   });
+
+  describe('validateToken', () => {
+    it('should return the email of the token owner, looked up by hash', async () => {
+      tokenRepository.findOne.mockResolvedValue(storedToken());
+
+      await expect(service.validateToken('raw')).resolves.toEqual({
+        email: 'user@example.com',
+      });
+      expect(tokenRepository.findOne).toHaveBeenCalledWith(
+        { tokenHash: sha256('raw'), usedAt: null },
+        { populate: ['user'] },
+      );
+    });
+
+    it('should reject an unknown or already used token', async () => {
+      tokenRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.validateToken('raw')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('should reject an expired token', async () => {
+      tokenRepository.findOne.mockResolvedValue(
+        storedToken({ expiresAt: new Date(Date.now() - 1) }),
+      );
+
+      await expect(service.validateToken('raw')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('should accept the token without a session (right after signup)', async () => {
+      tokenRepository.findOne.mockResolvedValue(storedToken());
+
+      await expect(service.validateToken('raw', undefined)).resolves.toEqual({
+        email: 'user@example.com',
+      });
+    });
+
+    it('should reject the token of another user when logged in', async () => {
+      tokenRepository.findOne.mockResolvedValue(storedToken());
+
+      await expect(
+        service.validateToken('raw', makeUser({ uuid: 'someone-else' })),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+  });
 });
