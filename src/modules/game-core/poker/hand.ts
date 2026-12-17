@@ -3,6 +3,10 @@ import { HandEvent } from '@modules/game-core/poker/hand-event';
 import { legalActionsFor } from '@modules/game-core/poker/legal-actions';
 import { buildPots, type PotLayer } from '@modules/game-core/poker/pots';
 import type { Participant } from '@modules/game-core/runtime/participant';
+import {
+  seatsById,
+  type HandState,
+} from '@modules/game-core/runtime/runtime.state';
 import { BadRequestException } from '@nestjs/common';
 import { MIN_SEATS } from '@tokenizer/shared/constants/games.constants';
 import {
@@ -121,6 +125,50 @@ export class Hand {
     });
 
     this.progress();
+  }
+
+  static fromState(
+    state: HandState,
+    seats: ReadonlyMap<string, Participant>,
+    rules: PokerRules,
+  ): Hand {
+    const order = seatsById(seats, state.order);
+    const hand = Object.create(Hand.prototype) as Hand;
+    Object.assign(hand, {
+      id: state.id,
+      handNumber: state.handNumber,
+      status: state.status,
+      street: state.street,
+      order,
+      dealerIndex: state.dealerIndex,
+      smallBlindId: state.smallBlindId,
+      bigBlindId: state.bigBlindId,
+      contributions: new Map(state.contributions),
+      events: state.events.map((event) => HandEvent.fromState(event)),
+      betting: BettingRound.fromState(state.betting, order),
+      resolution: state.resolution,
+      rules,
+      potIds: [...state.potIds],
+    });
+    return hand;
+  }
+
+  toState(): HandState {
+    return {
+      id: this.id,
+      handNumber: this.handNumber,
+      status: this.status,
+      street: this.street,
+      order: this.order.map((seat) => seat.id),
+      dealerIndex: this.dealerIndex,
+      smallBlindId: this.smallBlindId,
+      bigBlindId: this.bigBlindId,
+      contributions: [...this.contributions],
+      events: this.events.map((event) => event.toState()),
+      betting: this.betting.toState(),
+      resolution: this.resolution,
+      potIds: [...this.potIds],
+    };
   }
 
   contenders(): Participant[] {

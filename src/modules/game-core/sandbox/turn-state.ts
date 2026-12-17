@@ -1,4 +1,8 @@
 import type { Participant } from '@modules/game-core/runtime/participant';
+import {
+  seatsById,
+  type TurnStateState,
+} from '@modules/game-core/runtime/runtime.state';
 import { BadRequestException } from '@nestjs/common';
 import {
   Direction,
@@ -39,6 +43,39 @@ export class TurnState {
     this.activeParticipant = orderedParticipants[0].id;
     this.interruptionOpen = false;
     this.pendingClaims = [];
+  }
+
+  static fromState(
+    state: TurnStateState,
+    policy: TurnPolicy,
+    catalog: ActionDef[],
+    seats: ReadonlyMap<string, Participant>,
+  ): TurnState {
+    const turn = Object.create(TurnState.prototype) as TurnState;
+    Object.assign(turn, {
+      activeParticipant: state.activeParticipant,
+      interruptionOpen: state.interruptionOpen,
+      pendingClaims: state.pendingClaims.map((claim) => ({
+        ...claim,
+        claimedAt: new Date(claim.claimedAt),
+      })),
+      policy,
+      catalog,
+      participants: seatsById(seats, state.participants),
+    });
+    return turn;
+  }
+
+  toState(): TurnStateState {
+    return {
+      activeParticipant: this.activeParticipant,
+      interruptionOpen: this.interruptionOpen,
+      pendingClaims: this.pendingClaims.map((claim) => ({
+        ...claim,
+        claimedAt: claim.claimedAt.toISOString(),
+      })),
+      participants: this.participants.map((seat) => seat.id),
+    };
   }
 
   computeLegalActions(): ActionDef[] {

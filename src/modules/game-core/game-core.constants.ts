@@ -29,3 +29,5 @@ export const ROOM_BY_CODE_LIMIT = 20;
 export const ROOM_BY_CODE_TTL_MS = 60 * 1000;
 export const SEAT_AVATAR_LIMIT = 10;
 export const SEAT_AVATAR_TTL_MS = 60 * 1000;
+
+export const GAME_LOCK_TIMEOUT_MS = 5 * 1000;

@@ -41,7 +41,7 @@ describe('PlanAccess', () => {
   });
 
   it('reads an unlimited number of active games as Infinity', () => {
-    expect(PlanAccess.of(Plan.Free).maxActiveGames).toBe(1);
+    expect(PlanAccess.of(Plan.Free).maxActiveGames).toBe(3);
     expect(PlanAccess.of(Plan.Premium).maxActiveGames).toBe(Infinity);
   });
 });

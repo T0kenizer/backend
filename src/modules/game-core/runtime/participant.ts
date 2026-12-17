@@ -1,3 +1,4 @@
+import type { ParticipantState } from '@modules/game-core/runtime/runtime.state';
 import { ParticipantRole, ParticipantStatus } from '@tokenizer/shared/types';
 
 export interface ParticipantParams {
@@ -27,6 +28,24 @@ export class Participant {
     this.status = params.controller
       ? ParticipantStatus.Active
       : ParticipantStatus.Waiting;
+  }
+
+  static fromState(state: ParticipantState): Participant {
+    const seat = new Participant(state);
+    seat.status = state.status;
+    return seat;
+  }
+
+  toState(): ParticipantState {
+    return {
+      id: this.id,
+      seatIndex: this.seatIndex,
+      role: this.role,
+      displayNameOverride: this.displayNameOverride,
+      balance: this.balance,
+      status: this.status,
+      controller: this.controller,
+    };
   }
 
   get claimed(): boolean {

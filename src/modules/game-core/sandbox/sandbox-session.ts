@@ -1,5 +1,6 @@
 import { GameSession } from '@modules/game-core/runtime/game-session';
 import type { Participant } from '@modules/game-core/runtime/participant';
+import type { SandboxSessionState } from '@modules/game-core/runtime/runtime.state';
 import { Round } from '@modules/game-core/sandbox/round';
 import { BadRequestException } from '@nestjs/common';
 import { MIN_SEATS } from '@tokenizer/shared/constants/games.constants';
@@ -17,7 +18,27 @@ export class SandboxSession extends GameSession<SandboxGameConfig> {
   currentRound?: Round;
   roundsPlayed = 0;
 
-  /** Whether a round is open right now. */
+  static fromState(state: SandboxSessionState): SandboxSession {
+    const session = GameSession.restoreBase(
+      Object.create(SandboxSession.prototype) as SandboxSession,
+      state,
+    );
+    session.currentRound = state.currentRound
+      ? Round.fromState(state.currentRound, state.config, session.participants)
+      : undefined;
+    session.roundsPlayed = state.roundsPlayed;
+    return session;
+  }
+
+  toState(): SandboxSessionState {
+    return {
+      ...this.baseState(),
+      config: this.config,
+      currentRound: this.currentRound?.toState() ?? null,
+      roundsPlayed: this.roundsPlayed,
+    };
+  }
+
   get dealInProgress(): boolean {
     return (
       this.currentRound !== undefined &&
