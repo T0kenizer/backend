@@ -1,6 +1,7 @@
 import { DatabaseExceptionInterceptor } from '@interceptors/database-exception.interceptor';
 import { LoggingInterceptor } from '@interceptors/logging.interceptor';
 import { ConfigService } from '@modules/config/config.service';
+import { RedisIoAdapter } from '@modules/redis/redis-io.adapter';
 import { RedisService } from '@modules/redis/services/redis.service';
 import {
   AUTH_COOKIE_NAME,
@@ -55,8 +56,6 @@ export function setupApp(app: INestApplication): INestApplication {
 
   app.useGlobalPipes(new ZodValidationPipe());
   app.useGlobalFilters(new HttpExceptionFilter(app.get(HttpAdapterHost)));
-  // DatabaseExceptionInterceptor is registered last so its error mapping runs
-  // first, letting LoggingInterceptor log the mapped 409 instead of a raw 500.
   app.useGlobalInterceptors(
     new LoggingInterceptor(isDev),
     new DatabaseExceptionInterceptor(),
@@ -106,4 +105,10 @@ export function setupApp(app: INestApplication): INestApplication {
   app.use(sessionActivityMiddleware(app.get(SessionsService)));
 
   return app;
+}
+
+export async function setupWebSockets(app: INestApplication): Promise<void> {
+  const adapter = new RedisIoAdapter(app);
+  await adapter.connect();
+  app.useWebSocketAdapter(adapter);
 }
