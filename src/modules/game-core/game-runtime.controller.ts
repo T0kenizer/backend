@@ -20,6 +20,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Req,
   Res,
   StreamableFile,
@@ -86,6 +87,13 @@ export class GameRuntimeController {
     if (!gameUuid) throw new NotFoundException('Invalid or expired code');
 
     return this.rooms.publicRoomView(gameUuid);
+  }
+
+  @Get('mine')
+  @UseGuards(AuthenticatedGuard)
+  @ZodSerializerDto(DTOs.ListMyGamesResponse)
+  public listMine(@Query() query: DTOs.ListMyGamesQuery, @Req() req: Request) {
+    return this.rooms.listMyGames(req.user!.uuid, query);
   }
 
   @Get(':uuid')
@@ -236,6 +244,17 @@ export class GameRuntimeController {
       participantId,
       data.winnerParticipantIds,
     );
+  }
+
+  @Post(':uuid/abandon')
+  @UseGuards(AuthenticatedGuard)
+  @HttpCode(HttpStatus.OK)
+  @ZodSerializerDto(DTOs.AbandonGameSessionResponse)
+  public abandon(
+    @Param('uuid', ParseUUIDPipe) uuid: string,
+    @Req() req: Request,
+  ) {
+    return this.rooms.abandonGame(uuid, req.user!.uuid);
   }
 
   @Delete(':uuid')
