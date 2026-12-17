@@ -208,4 +208,114 @@ describe(UsersService.name, () => {
       ).not.toHaveBeenCalled();
     });
   });
+
+  describe('findOrCreateFromGoogle', () => {
+    const profile = {
+      googleId: 'google-123',
+      email: 'user@example.com',
+      displayName: 'Jean Dupont',
+    };
+
+    it('should return the account already linked to the Google id', async () => {
+      const linked = makeUser({ googleId: 'google-123' });
+      findOneReturns((w) => w.googleId === 'google-123', linked);
+
+      await expect(service.findOrCreateFromGoogle(profile)).resolves.toBe(
+        linked,
+      );
+      expect(usersRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('should link Google to an existing account with the same email', async () => {
+      const existing = makeUser();
+      findOneReturns((w) => w.email === 'user@example.com', existing);
+
+      const user = await service.findOrCreateFromGoogle(profile);
+
+      expect(user).toBe(existing);
+      expect(user.googleId).toBe('google-123');
+      expect(user.displayName).toBe('Jean Dupont');
+      expect(em.flush).toHaveBeenCalled();
+    });
+
+    it('should keep the display name an existing account already has', async () => {
+      const existing = makeUser({ displayName: 'Mine' });
+      findOneReturns((w) => w.email === 'user@example.com', existing);
+
+      await service.findOrCreateFromGoogle(profile);
+
+      expect(existing.displayName).toBe('Mine');
+    });
+
+    it('should create a confirmed account with a slugified username', async () => {
+      const user = await service.findOrCreateFromGoogle(profile);
+
+      expect(usersRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          username: 'jean_dupont',
+          email: 'user@example.com',
+          googleId: 'google-123',
+          confirmedAt: expect.any(Date) as Date,
+        }),
+      );
+      expect(user.password).toBeUndefined();
+    });
+
+    it('should suffix the username until it is free', async () => {
+      usersRepository.findOne.mockImplementation((where: Where) =>
+        Promise.resolve(
+          ['jean_dupont', 'jean_dupont_2'].includes(where.username as string)
+            ? makeUser()
+            : null,
+        ),
+      );
+
+      await service.findOrCreateFromGoogle(profile);
+
+      expect(usersRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ username: 'jean_dupont_3' }),
+      );
+    });
+
+    it('should derive the username from the email when there is no name', async () => {
+      await service.findOrCreateFromGoogle({
+        googleId: 'google-123',
+        email: 'me@example.com',
+      });
+
+      // "me" is banned, so the first free candidate is "me_2".
+      expect(usersRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ username: 'me_2' }),
+      );
+    });
+
+    it('should not fail the sign-up when the avatar import fails', async () => {
+      jest.spyOn(global, 'fetch').mockRejectedValue(new Error('network down'));
+
+      await expect(
+        service.findOrCreateFromGoogle({
+          ...profile,
+          avatarUrl: 'https://lh3.googleusercontent.com/a/x=s96-c',
+        }),
+      ).resolves.toBeDefined();
+
+      expect(Logger.prototype.warn).toHaveBeenCalled();
+      expect(filesService.create).not.toHaveBeenCalled();
+    });
+
+    it('should ask Google for a bigger avatar', async () => {
+      const fetchSpy = jest
+        .spyOn(global, 'fetch')
+        .mockRejectedValue(new Error('stop'));
+
+      await service.findOrCreateFromGoogle({
+        ...profile,
+        avatarUrl: 'https://lh3.googleusercontent.com/a/x=s96-c',
+      });
+
+      expect(fetchSpy.mock.calls[0][0]).toBe(
+        'https://lh3.googleusercontent.com/a/x=s512-c',
+      );
+    });
+  });
 });
