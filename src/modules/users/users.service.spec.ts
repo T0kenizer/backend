@@ -127,4 +127,29 @@ describe(UsersService.name, () => {
       ).resolves.toBeNull();
     });
   });
+
+  describe('getUserByUuid / findUserByUuid', () => {
+    it('should throw when the user does not exist', async () => {
+      await expect(service.getUserByUuid('missing')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('should not query the database for a malformed uuid', async () => {
+      await expect(service.findUserByUuid('not-a-uuid')).resolves.toBeNull();
+
+      expect(usersRepository.findOne).not.toHaveBeenCalled();
+    });
+
+    it('should populate the avatar for a well-formed uuid', async () => {
+      const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+      await service.findUserByUuid(uuid);
+
+      expect(usersRepository.findOne).toHaveBeenCalledWith(
+        { uuid },
+        { populate: ['avatar'] },
+      );
+    });
+  });
 });
