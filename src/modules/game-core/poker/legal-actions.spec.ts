@@ -124,4 +124,38 @@ describe('legalActionsFor', () => {
       expect(actions).toContain(PokerAction.Call);
     });
   });
+
+  describe('pot limit', () => {
+    const potLimit = (overrides: Partial<BettingContext> = {}) =>
+      ctx({ rules: rules(BettingStructure.PotLimit), ...overrides });
+
+    it('should cap an opening bet at the pot', () => {
+      expect(byAction(potLimit({ potTotal: 150 })).BET).toMatchObject({
+        min: 10,
+        max: 150,
+      });
+    });
+
+    it('should cap a raise at the bet plus the pot after calling', () => {
+      // 50 to call into a pot of 150: max raise to 50 + 150 + 50 = 250.
+      const raise = byAction(
+        potLimit({ currentBet: 50, minRaiseTo: 100, potTotal: 150 }),
+      ).RAISE;
+
+      expect(raise).toMatchObject({ min: 100, max: 250 });
+    });
+
+    it('should never offer an all in action', () => {
+      expect(
+        kinds(potLimit({ currentBet: 50, minRaiseTo: 100 })),
+      ).not.toContain(PokerAction.AllIn);
+    });
+
+    it('should keep the cap at least the minimum when the pot is tiny', () => {
+      expect(byAction(potLimit({ potTotal: 0 })).BET).toMatchObject({
+        min: 10,
+        max: 10,
+      });
+    });
+  });
 });
