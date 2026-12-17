@@ -133,4 +133,44 @@ describe(AccountDeletionsService.name, () => {
       expect(Logger.prototype.error).toHaveBeenCalled();
     });
   });
+
+  describe('validateToken', () => {
+    it('should return the email of the token owner, looked up by hash', async () => {
+      tokenRepository.findOne.mockResolvedValue(storedToken());
+
+      await expect(service.validateToken('raw', makeUser())).resolves.toEqual({
+        email: 'user@example.com',
+      });
+      expect(tokenRepository.findOne).toHaveBeenCalledWith(
+        { tokenHash: sha256('raw'), usedAt: null },
+        { populate: ['user'] },
+      );
+    });
+
+    it('should reject an unknown or already used token', async () => {
+      tokenRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.validateToken('raw', makeUser()),
+      ).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('should reject an expired token', async () => {
+      tokenRepository.findOne.mockResolvedValue(
+        storedToken({ expiresAt: new Date(Date.now() - 1) }),
+      );
+
+      await expect(
+        service.validateToken('raw', makeUser()),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('should reject the token of another account than the session', async () => {
+      tokenRepository.findOne.mockResolvedValue(storedToken());
+
+      await expect(
+        service.validateToken('raw', makeUser({ uuid: 'someone-else' })),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+  });
 });
