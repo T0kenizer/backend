@@ -173,4 +173,76 @@ describe(AccountDeletionsService.name, () => {
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
   });
+
+  describe('applyDeletion', () => {
+    it('should anonymize the account and free its unique columns', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-17T10:00:00Z') });
+      const token = storedToken();
+      tokenRepository.findOne.mockResolvedValue(token);
+
+      await service.applyDeletion('raw', makeUser());
+
+      expect(token.user).toEqual(
+        expect.objectContaining({
+          deletedAt: new Date('2026-12-17T10:00:00Z'),
+          username: 'deleted_user-uuid',
+          email: 'deleted_user-uuid@deleted.invalid',
+          googleId: undefined,
+          password: undefined,
+          displayName: undefined,
+          avatar: undefined,
+        }),
+      );
+      expect(token.usedAt).toEqual(new Date('2026-12-17T10:00:00Z'));
+      expect(em.flush).toHaveBeenCalled();
+    });
+
+    it('should notify the original address, not the anonymized one', async () => {
+      tokenRepository.findOne.mockResolvedValue(storedToken());
+
+      await service.applyDeletion('raw', makeUser());
+
+      expect(mailService.sendAccountDeleted).toHaveBeenCalledWith(
+        'user@example.com',
+      );
+    });
+
+    it('should still delete when the notice mail fails', async () => {
+      const token = storedToken();
+      tokenRepository.findOne.mockResolvedValue(token);
+      mailService.sendAccountDeleted.mockRejectedValue(new Error('SMTP'));
+
+      await expect(
+        service.applyDeletion('raw', makeUser()),
+      ).resolves.toBeUndefined();
+
+      expect(token.user.deletedAt).toBeInstanceOf(Date);
+      expect(Logger.prototype.error).toHaveBeenCalled();
+    });
+
+    it('should not delete anything with the token of another account', async () => {
+      const token = storedToken();
+      tokenRepository.findOne.mockResolvedValue(token);
+
+      await expect(
+        service.applyDeletion('raw', makeUser({ uuid: 'someone-else' })),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(token.user.deletedAt).toBeUndefined();
+      expect(token.user.email).toBe('user@example.com');
+      expect(em.flush).not.toHaveBeenCalled();
+    });
+
+    it('should not delete anything with an expired token', async () => {
+      const token = storedToken({ expiresAt: new Date(Date.now() - 1) });
+      tokenRepository.findOne.mockResolvedValue(token);
+
+      await expect(
+        service.applyDeletion('raw', makeUser()),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(token.user.deletedAt).toBeUndefined();
+      expect(mailService.sendAccountDeleted).not.toHaveBeenCalled();
+    });
+  });
 });
