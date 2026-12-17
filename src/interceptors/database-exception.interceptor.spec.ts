@@ -60,4 +60,51 @@ describe(DatabaseExceptionInterceptor.name, () => {
       fields: { username: 'This username is already in use' },
     });
   });
+
+  it('should camelCase snake_case column names', async () => {
+    const error = (await thrownBy(
+      failingWith(uniqueViolation('Key (google_id)=(123) already exists.')),
+    )) as FieldConflictException;
+
+    expect(error.getResponse()).toMatchObject({
+      fields: { googleId: 'This googleId is already in use' },
+    });
+  });
+
+  it('should report every column of a composite key', async () => {
+    const error = (await thrownBy(
+      failingWith(
+        uniqueViolation('Key (bucket_name, object_key)=(b, k) already exists.'),
+      ),
+    )) as FieldConflictException;
+
+    expect(error.getResponse()).toMatchObject({
+      fields: {
+        bucketName: 'This bucketName is already in use',
+        objectKey: 'This objectKey is already in use',
+      },
+    });
+  });
+
+  it('should fall back to a generic 409 when the column is unknown', async () => {
+    const error = (await thrownBy(
+      failingWith(uniqueViolation('no detail line')),
+    )) as FieldConflictException;
+
+    expect(error).toBeInstanceOf(FieldConflictException);
+    expect(error.getResponse()).toEqual({
+      statusCode: 409,
+      error: 'Conflict',
+      message: 'Resource already exists',
+      fields: {},
+    });
+  });
+
+  it('should never leak the SQL statement in the response', async () => {
+    const error = (await thrownBy(
+      failingWith(uniqueViolation('Key (email)=(a@b.c) already exists.')),
+    )) as FieldConflictException;
+
+    expect(JSON.stringify(error.getResponse())).not.toMatch(/insert into/i);
+  });
 });
