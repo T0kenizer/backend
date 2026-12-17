@@ -82,4 +82,46 @@ describe('legalActionsFor', () => {
       expect(actions).toEqual([PokerAction.Fold, PokerAction.Call]);
     });
   });
+
+  describe('no limit', () => {
+    it('should open a bet from the big blind up to all in', () => {
+      expect(byAction(ctx()).BET).toMatchObject({ min: 10, max: 1000 });
+    });
+
+    it('should raise from the minimum raise up to all in', () => {
+      const raise = byAction(
+        ctx({ currentBet: 50, minRaiseTo: 100, committed: 0 }),
+      ).RAISE;
+
+      expect(raise).toMatchObject({ min: 100, max: 1000 });
+    });
+
+    it('should allow a short all-in below the minimum raise', () => {
+      const actions = byAction(
+        ctx({ currentBet: 50, minRaiseTo: 100, stack: 80 }),
+      );
+
+      expect(actions.RAISE).toMatchObject({ min: 80, max: 80 });
+      expect(actions.ALL_IN).toMatchObject({ min: 80, max: 80 });
+    });
+
+    it('should offer all in to the whole stack plus what is committed', () => {
+      expect(
+        byAction(ctx({ currentBet: 50, committed: 20, stack: 300 })).ALL_IN,
+      ).toEqual({
+        action: PokerAction.AllIn,
+        label: 'All in',
+        min: 320,
+        max: 320,
+      });
+    });
+
+    it('should not offer a raise or all in that does not top the bet', () => {
+      const actions = kinds(ctx({ currentBet: 200, committed: 0, stack: 150 }));
+
+      expect(actions).not.toContain(PokerAction.Raise);
+      expect(actions).not.toContain(PokerAction.AllIn);
+      expect(actions).toContain(PokerAction.Call);
+    });
+  });
 });
