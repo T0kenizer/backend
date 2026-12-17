@@ -22,8 +22,7 @@ export class GameLifecycleConsumer extends WorkerHost {
     switch (job.name) {
       case Types.GameLifecycleJob.ReleaseEmptyRoom: {
         const { gameUuid } = job.data;
-        // Someone rejoined while the job sat in the queue.
-        if (!this.presence.isRoomEmpty(gameUuid)) {
+        if (!(await this.presence.isRoomEmpty(gameUuid))) {
           this.logger.log(`Room ${gameUuid} refilled; leaving it open`);
           break;
         }
@@ -38,8 +37,11 @@ export class GameLifecycleConsumer extends WorkerHost {
 
       case Types.GameLifecycleJob.PlayerDisconnected: {
         const { gameUuid, participantId } = job.data;
-        if (this.presence.isParticipantConnected(gameUuid, participantId))
+        if (
+          await this.presence.isParticipantConnected(gameUuid, participantId)
+        ) {
           break;
+        }
         await this.rooms.announceDeparture(gameUuid, participantId);
         break;
       }
