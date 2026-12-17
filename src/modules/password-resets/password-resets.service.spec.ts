@@ -183,4 +183,47 @@ describe(PasswordResetsService.name, () => {
       );
     });
   });
+
+  describe('applyReset', () => {
+    it('should update the password and mark the token as used', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-17T10:00:00Z') });
+      const token = {
+        user,
+        expiresAt: new Date(Date.now() + 60_000),
+        usedAt: null,
+      };
+      tokenRepository.findOne.mockResolvedValue(token);
+
+      await service.applyReset('raw', 'N3wPassword!');
+
+      expect(usersService.updatePassword).toHaveBeenCalledWith(
+        user,
+        'N3wPassword!',
+      );
+      expect(token.usedAt).toEqual(new Date('2026-12-17T10:00:00Z'));
+      expect(em.flush).toHaveBeenCalled();
+    });
+
+    it('should not touch the password with an expired token', async () => {
+      tokenRepository.findOne.mockResolvedValue({
+        user,
+        expiresAt: new Date(Date.now() - 1),
+        usedAt: null,
+      });
+
+      await expect(service.applyReset('raw', 'x')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(usersService.updatePassword).not.toHaveBeenCalled();
+    });
+
+    it('should not touch the password with an unknown token', async () => {
+      tokenRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.applyReset('raw', 'x')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(usersService.updatePassword).not.toHaveBeenCalled();
+    });
+  });
 });
