@@ -134,4 +134,43 @@ describe(AccountConfirmationsService.name, () => {
       expect(Logger.prototype.error).toHaveBeenCalled();
     });
   });
+
+  describe('requestConfirmation', () => {
+    it('should stay silent for an unknown email', async () => {
+      userRepository.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.requestConfirmation('nobody@example.com'),
+      ).resolves.toBeUndefined();
+
+      expect(tokenRepository.create).not.toHaveBeenCalled();
+      expect(mailService.sendAccountConfirmation).not.toHaveBeenCalled();
+    });
+
+    it('should stay silent for an account already confirmed', async () => {
+      userRepository.findOne.mockResolvedValue(
+        makeUser({ confirmedAt: new Date() }),
+      );
+
+      await service.requestConfirmation('user@example.com');
+
+      expect(tokenRepository.create).not.toHaveBeenCalled();
+      expect(mailService.sendAccountConfirmation).not.toHaveBeenCalled();
+    });
+
+    it('should send a confirmation to an unconfirmed account', async () => {
+      const user = makeUser();
+      userRepository.findOne.mockResolvedValue(user);
+
+      await service.requestConfirmation(user.email);
+
+      expect(userRepository.findOne).toHaveBeenCalledWith({
+        email: user.email,
+      });
+      expect(mailService.sendAccountConfirmation).toHaveBeenCalledWith(
+        user.email,
+        expect.any(String),
+      );
+    });
+  });
 });
