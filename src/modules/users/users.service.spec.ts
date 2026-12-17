@@ -318,4 +318,116 @@ describe(UsersService.name, () => {
       );
     });
   });
+
+  describe('partialUpdate', () => {
+    it('should reset the confirmation and notify both addresses on an email change', async () => {
+      const user = makeUser({ confirmedAt: new Date() });
+
+      await service.partialUpdate(user, { email: 'new@example.com' });
+
+      expect(user.email).toBe('new@example.com');
+      expect(user.confirmedAt).toBeUndefined();
+      expect(mailService.sendEmailChanged).toHaveBeenCalledWith(
+        'user@example.com',
+        'new@example.com',
+      );
+      expect(accountConfirmationsService.sendConfirmation).toHaveBeenCalledWith(
+        user,
+      );
+    });
+
+    it('should refuse an email already in use', async () => {
+      findOneReturns((w) => w.email === 'taken@example.com', makeUser());
+      const user = makeUser();
+
+      await expect(
+        service.partialUpdate(user, { email: 'taken@example.com' }),
+      ).rejects.toBeInstanceOf(FieldConflictException);
+
+      expect(user.email).toBe('user@example.com');
+      expect(em.flush).not.toHaveBeenCalled();
+    });
+
+    it('should leave the confirmation alone when the email is unchanged', async () => {
+      const confirmedAt = new Date();
+      const user = makeUser({ confirmedAt });
+
+      await service.partialUpdate(user, { email: 'user@example.com' });
+
+      expect(user.confirmedAt).toBe(confirmedAt);
+      expect(mailService.sendEmailChanged).not.toHaveBeenCalled();
+    });
+
+    it('should still send the confirmation when the change notice fails', async () => {
+      mailService.sendEmailChanged.mockRejectedValue(new Error('SMTP'));
+      const user = makeUser();
+
+      await service.partialUpdate(user, { email: 'new@example.com' });
+
+      expect(Logger.prototype.error).toHaveBeenCalled();
+      expect(accountConfirmationsService.sendConfirmation).toHaveBeenCalled();
+    });
+
+    it('should clear the display name with null', async () => {
+      const user = makeUser({ displayName: 'Old' });
+
+      await service.partialUpdate(user, { displayName: null });
+
+      expect(user.displayName).toBeUndefined();
+    });
+
+    it('should remove the avatar with null', async () => {
+      const user = makeUser({ avatar: { uuid: 'file' } });
+
+      await service.partialUpdate(user, { avatar: null });
+
+      expect(user.avatar).toBeUndefined();
+    });
+
+    it('should refuse an avatar uploaded by someone else', async () => {
+      filesService.findFileByUuid.mockResolvedValue({
+        createdBy: { uuid: 'someone-else' },
+        status: FileStatus.Ready,
+      });
+
+      await expect(
+        service.partialUpdate(makeUser(), { avatar: 'file-uuid' }),
+      ).rejects.toBeInstanceOf(FieldBadRequestException);
+    });
+
+    it('should refuse an avatar whose upload is not finished', async () => {
+      filesService.findFileByUuid.mockResolvedValue({
+        createdBy: { uuid: 'user-uuid' },
+        status: FileStatus.Pending,
+      });
+
+      await expect(
+        service.partialUpdate(makeUser(), { avatar: 'file-uuid' }),
+      ).rejects.toBeInstanceOf(FieldBadRequestException);
+    });
+
+    it('should set an avatar the user uploaded and that is ready', async () => {
+      const file = {
+        createdBy: { uuid: 'user-uuid' },
+        status: FileStatus.Ready,
+      };
+      filesService.findFileByUuid.mockResolvedValue(file);
+      const user = makeUser();
+
+      await service.partialUpdate(user, { avatar: 'file-uuid' });
+
+      expect(user.avatar).toBeDefined();
+      expect(em.flush).toHaveBeenCalled();
+    });
+
+    it('should never change the username', async () => {
+      const user = makeUser();
+
+      await service.partialUpdate(user, {
+        username: 'hacker',
+      } as unknown as Parameters<UsersService['partialUpdate']>[1]);
+
+      expect(user.username).toBe('player');
+    });
+  });
 });
