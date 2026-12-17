@@ -148,4 +148,39 @@ describe(PasswordResetsService.name, () => {
       expect(Logger.prototype.error).toHaveBeenCalled();
     });
   });
+
+  describe('validateToken', () => {
+    it('should look the token up by its hash, unused only', async () => {
+      tokenRepository.findOne.mockResolvedValue({
+        user,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+
+      await expect(service.validateToken('raw')).resolves.toBeUndefined();
+
+      expect(tokenRepository.findOne).toHaveBeenCalledWith(
+        { tokenHash: sha256('raw'), usedAt: null },
+        { populate: ['user'] },
+      );
+    });
+
+    it('should reject an unknown or already used token', async () => {
+      tokenRepository.findOne.mockResolvedValue(null);
+
+      await expect(service.validateToken('raw')).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('should reject an expired token', async () => {
+      tokenRepository.findOne.mockResolvedValue({
+        user,
+        expiresAt: new Date(Date.now() - 1),
+      });
+
+      await expect(service.validateToken('raw')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+  });
 });
