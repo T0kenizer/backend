@@ -430,4 +430,33 @@ describe(UsersService.name, () => {
       expect(user.username).toBe('player');
     });
   });
+
+  describe('updatePassword', () => {
+    it('should hash the new password and stamp the change', async () => {
+      const user = makeUser({ password: 'old-hash' });
+
+      await service.updatePassword(user, 'N3wPassword!');
+
+      expect(bcrypt.compareSync('N3wPassword!', user.password as string)).toBe(
+        true,
+      );
+      expect(user.passwordChangedAt).toBeInstanceOf(Date);
+      expect(em.flush).toHaveBeenCalled();
+      expect(mailService.sendPasswordChanged).toHaveBeenCalledWith(
+        'user@example.com',
+      );
+    });
+
+    it('should keep the new password when the notice fails', async () => {
+      mailService.sendPasswordChanged.mockRejectedValue(new Error('SMTP'));
+      const user = makeUser();
+
+      await expect(
+        service.updatePassword(user, 'N3wPassword!'),
+      ).resolves.toBeUndefined();
+
+      expect(user.password).toBeDefined();
+      expect(Logger.prototype.error).toHaveBeenCalled();
+    });
+  });
 });
