@@ -1,4 +1,5 @@
 import {
+  abandonGameSessionResponseSchema,
   claimSeatDataSchema,
   claimSeatResponseSchema,
   closeGameSessionResponseSchema,
@@ -9,6 +10,8 @@ import {
   joinByCodeDataSchema,
   joinByCodeResponseSchema,
   listGameModesResponseSchema,
+  listMyGamesQuerySchema,
+  listMyGamesResponseSchema,
   resolveRoundDataSchema,
   resolveRoundResponseSchema,
   retrieveGameSessionResponseSchema,
@@ -105,4 +108,17 @@ export class ResolveRoundResponse extends unionDto(
 
 export class CloseGameSessionResponse extends unionDto(
   closeGameSessionResponseSchema,
+) {}
+
+/** List My Games DTOs */
+
+export class ListMyGamesQuery extends createZodDto(listMyGamesQuerySchema) {}
+export class ListMyGamesResponse extends createZodDto(
+  listMyGamesResponseSchema,
+) {}
+
+/** Abandon Game Session DTOs */
+
+export class AbandonGameSessionResponse extends createZodDto(
+  abandonGameSessionResponseSchema,
 ) {}

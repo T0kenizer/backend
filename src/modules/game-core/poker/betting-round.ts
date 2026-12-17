@@ -1,4 +1,5 @@
 import type { Participant } from '@modules/game-core/runtime/participant';
+import type { BettingRoundState } from '@modules/game-core/runtime/runtime.state';
 import { ParticipantStatus, Street } from '@tokenizer/shared/types';
 
 export class BettingRound {
@@ -38,6 +39,38 @@ export class BettingRound {
     this.actorIndex = this.seek(params.firstToActIndex, true);
   }
 
+  static fromState(
+    state: BettingRoundState,
+    order: Participant[],
+  ): BettingRound {
+    const round = Object.create(BettingRound.prototype) as BettingRound;
+    Object.assign(round, {
+      street: state.street,
+      currentBet: state.currentBet,
+      lastRaiseSize: state.lastRaiseSize,
+      raiseCount: state.raiseCount,
+      committed: new Map(state.committed),
+      order,
+      actorIndex: state.actorIndex,
+      toAct: new Set(state.toAct),
+      raisingClosed: new Set(state.raisingClosed),
+    });
+    return round;
+  }
+
+  toState(): BettingRoundState {
+    return {
+      street: this.street,
+      currentBet: this.currentBet,
+      lastRaiseSize: this.lastRaiseSize,
+      raiseCount: this.raiseCount,
+      committed: [...this.committed],
+      actorIndex: this.actorIndex,
+      toAct: [...this.toAct],
+      raisingClosed: [...this.raisingClosed],
+    };
+  }
+
   get actor(): Nullable<Participant> {
     return this.actorIndex === null ? null : this.order[this.actorIndex];
   }
@@ -46,7 +79,6 @@ export class BettingRound {
     return this.actorIndex === null;
   }
 
-  /** Preview the existing queue without advancing or assuming a raise. */
   get nextActor(): Nullable<Participant> {
     if (this.actorIndex === null) return null;
     const index = this.seek(this.actorIndex, false);

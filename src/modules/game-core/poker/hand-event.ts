@@ -1,3 +1,4 @@
+import type { HandEventState } from '@modules/game-core/runtime/runtime.state';
 import { HandEventType, Street } from '@tokenizer/shared/types';
 
 export interface HandEventParams {
@@ -23,5 +24,29 @@ export class HandEvent {
     this.amount = params.amount;
     this.timestamp = new Date();
     Object.freeze(this);
+  }
+
+  static fromState(state: HandEventState): HandEvent {
+    const event = Object.create(HandEvent.prototype) as HandEvent;
+    Object.assign(event, {
+      id: state.id,
+      participantId: state.participantId,
+      type: state.type,
+      street: state.street,
+      amount: state.amount,
+      timestamp: new Date(state.timestamp),
+    });
+    return Object.freeze(event);
+  }
+
+  toState(): HandEventState {
+    return {
+      id: this.id,
+      participantId: this.participantId,
+      type: this.type,
+      street: this.street,
+      amount: this.amount,
+      timestamp: this.timestamp.toISOString(),
+    };
   }
 }

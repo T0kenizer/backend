@@ -65,6 +65,16 @@ export class UsersService {
     return this.usersRepository.findOne({ uuid }, { populate: ['avatar'] });
   }
 
+  public async findUsersByUuids(uuids: readonly string[]): Promise<User[]> {
+    const valid = uuids.filter((uuid) => z.uuid().safeParse(uuid).success);
+    if (!valid.length) return [];
+
+    return this.usersRepository.find(
+      { uuid: { $in: valid } },
+      { populate: ['avatar'] },
+    );
+  }
+
   public async findOrCreateFromGoogle(
     data: Types.GoogleProfileData,
   ): Promise<User> {

@@ -10,6 +10,12 @@ import {
 } from '@modules/game-core/game-runtime.snapshot';
 import { PokerSession } from '@modules/game-core/poker/poker-session';
 import { GameSession } from '@modules/game-core/runtime/game-session';
+import {
+  RUNTIME_STATE_FORMAT,
+  type GameSessionState,
+  type PokerSessionState,
+  type SandboxSessionState,
+} from '@modules/game-core/runtime/runtime.state';
 import { SandboxSession } from '@modules/game-core/sandbox/sandbox-session';
 import {
   BadRequestException,
@@ -33,6 +39,21 @@ import {
 export class GameRuntimeService {
   private readonly logger = new Logger(GameRuntimeService.name);
   private readonly sessions = new Map<string, GameSession>();
+
+  importState(state: GameSessionState): boolean {
+    if (state.format !== RUNTIME_STATE_FORMAT) return false;
+
+    const session =
+      state.config.mode === GameMode.Poker
+        ? PokerSession.fromState(state as PokerSessionState)
+        : SandboxSession.fromState(state as SandboxSessionState);
+    this.sessions.set(session.id, session);
+    return true;
+  }
+
+  exportState(gameId: string): GameSessionState {
+    return this.getSessionOrThrow(gameId).toState();
+  }
 
   registerSession(
     gameId: string,
@@ -65,7 +86,6 @@ export class GameRuntimeService {
     this.sessions.delete(gameId);
   }
 
-  /** Whether the table has a winner and should close on its own. */
   isDecided(gameId: string): boolean {
     const session = this.getSessionOrThrow(gameId);
     return session instanceof PokerSession && session.isDecided;

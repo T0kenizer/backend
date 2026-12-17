@@ -1,4 +1,5 @@
 import type { Participant } from '@modules/game-core/runtime/participant';
+import type { PotState } from '@modules/game-core/runtime/runtime.state';
 
 export class Pot {
   readonly id: string;
@@ -9,6 +10,24 @@ export class Pot {
     this.id = crypto.randomUUID();
     this.amount = 0;
     this.eligibleParticipants = [...eligibleParticipants];
+  }
+
+  static fromState(state: PotState): Pot {
+    const pot = Object.create(Pot.prototype) as Pot;
+    Object.assign(pot, {
+      id: state.id,
+      amount: state.amount,
+      eligibleParticipants: [...state.eligibleParticipants],
+    });
+    return pot;
+  }
+
+  toState(): PotState {
+    return {
+      id: this.id,
+      amount: this.amount,
+      eligibleParticipants: [...this.eligibleParticipants],
+    };
   }
 
   addContribution(participantId: string, amount: number): void {

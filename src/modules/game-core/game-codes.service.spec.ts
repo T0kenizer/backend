@@ -14,31 +14,43 @@ const OTHER_UUID = '22222222-2222-4222-8222-222222222222';
 function fakeRedis() {
   const store = new Map<string, string>();
   const ttls = new Map<string, number>();
+  const hotSet = new Map<string, number>();
 
-  const multiOps: { expire: jest.Mock; del: jest.Mock; exec: jest.Mock } = {
+  const multiOps = {
     expire: jest.fn(),
     del: jest.fn(),
     exec: jest.fn(),
   };
 
+  const set = (
+    key: string,
+    value: string,
+    opts?: { condition?: string; expiration?: { value: number } },
+  ) => {
+    if (opts?.condition === 'NX' && store.has(key)) return null;
+    store.set(key, value);
+    if (opts?.expiration) ttls.set(key, opts.expiration.value);
+    return 'OK';
+  };
+
   const client = {
     store,
     ttls,
-    set: jest.fn(
-      (
-        key: string,
-        value: string,
-        opts?: { condition?: string; expiration?: { value: number } },
-      ) => {
-        if (opts?.condition === 'NX' && store.has(key)) return null;
-        store.set(key, value);
-        if (opts?.expiration) ttls.set(key, opts.expiration.value);
-        return 'OK';
-      },
-    ),
+    hotSet,
+    set: jest.fn(set),
     get: jest.fn((key: string) => store.get(key) ?? null),
+    exists: jest.fn((key: string) => (store.has(key) ? 1 : 0)),
+    zRangeWithScores: jest.fn(() =>
+      [...hotSet.entries()]
+        .sort(([, a], [, b]) => a - b)
+        .map(([value, score]) => ({ value, score })),
+    ),
     multi: jest.fn(() => {
       const chain = {
+        set: (...args: Parameters<typeof set>) => {
+          set(...args);
+          return chain;
+        },
         expire: (key: string, seconds: number) => {
           multiOps.expire(key, seconds);
           if (store.has(key)) ttls.set(key, seconds);
@@ -48,6 +60,17 @@ function fakeRedis() {
           multiOps.del(key);
           store.delete(key);
           ttls.delete(key);
+          return chain;
+        },
+        zAdd: (
+          _key: string,
+          { score, value }: { score: number; value: string },
+        ) => {
+          hotSet.set(value, score);
+          return chain;
+        },
+        zRem: (_key: string, value: string) => {
+          hotSet.delete(value);
           return chain;
         },
         exec: () => {
@@ -195,5 +218,58 @@ describe('GameCodesService', () => {
 
     expect(await service.resolve(code)).toBeNull();
     expect(await service.codeFor(GAME_UUID)).toBeNull();
+  });
+
+  it('makes a table hot with its code, and lists it for the sweep', async () => {
+    const { service } = build();
+
+    expect(await service.isHot(GAME_UUID)).toBe(false);
+    await service.issue(GAME_UUID);
+
+    expect(await service.isHot(GAME_UUID)).toBe(true);
+    expect(await service.hotGames()).toEqual([
+      { gameUuid: GAME_UUID, lastUsedAt: expect.any(Number) as number },
+    ]);
+  });
+
+  it('marks the last use of a hot table each time it slides', async () => {
+    const { service, client } = build();
+    await service.issue(GAME_UUID);
+    client.hotSet.set(GAME_UUID, 0);
+
+    await service.touch(GAME_UUID);
+
+    expect(client.hotSet.get(GAME_UUID)).toBeGreaterThan(0);
+  });
+
+  it('heats a cold table with a fresh code, and only slides a hot one', async () => {
+    const { service } = build();
+
+    await expect(service.heatUp(GAME_UUID)).resolves.toBe(true);
+    const code = await service.codeFor(GAME_UUID);
+    await expect(service.heatUp(GAME_UUID)).resolves.toBe(false);
+
+    expect(await service.codeFor(GAME_UUID)).toBe(code);
+  });
+
+  it('cools a table down: code gone, out of the hot set, drawable again', async () => {
+    const { service } = build();
+    await service.issue(GAME_UUID);
+
+    await service.revoke(GAME_UUID);
+
+    expect(await service.isHot(GAME_UUID)).toBe(false);
+    expect(await service.hotGames()).toEqual([]);
+  });
+
+  it('takes out of the hot set a table whose code expired on its own', async () => {
+    const { service, client } = build();
+    const code = await service.issue(GAME_UUID);
+    client.store.delete(`game_code:${code}`);
+    client.store.delete(`game_uuid:${GAME_UUID}`);
+
+    await service.revoke(GAME_UUID);
+
+    expect(await service.hotGames()).toEqual([]);
   });
 });

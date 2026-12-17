@@ -13,8 +13,8 @@ function build() {
     sweepIdleRooms: jest.fn().mockResolvedValue(0),
   };
   const presence = {
-    isRoomEmpty: jest.fn().mockReturnValue(true),
-    isParticipantConnected: jest.fn().mockReturnValue(false),
+    isRoomEmpty: jest.fn().mockResolvedValue(true),
+    isParticipantConnected: jest.fn().mockResolvedValue(false),
   };
   const consumer = new GameLifecycleConsumer(
     rooms as unknown as GameRoomsService,
@@ -46,7 +46,7 @@ describe('GameLifecycleConsumer', () => {
       const { consumer, rooms, presence } = build();
       // The job was queued five minutes ago on an empty room; a player came
       // back since. Closing under them would be worse than never closing.
-      presence.isRoomEmpty.mockReturnValue(false);
+      presence.isRoomEmpty.mockResolvedValue(false);
 
       await consumer.process(
         job(Types.GameLifecycleJob.ReleaseEmptyRoom, { gameUuid: GAME_UUID }),
@@ -77,7 +77,7 @@ describe('GameLifecycleConsumer', () => {
       const { consumer, rooms, presence } = build();
       // A page refresh: the socket dropped and a new one is already in the
       // room, speaking for the same seat.
-      presence.isParticipantConnected.mockReturnValue(true);
+      presence.isParticipantConnected.mockResolvedValue(true);
 
       await consumer.process(
         job(Types.GameLifecycleJob.PlayerDisconnected, {

@@ -11,6 +11,7 @@ import type { GamePresenceService } from '@modules/game-core/game-presence.servi
 import { GameRoomsService } from '@modules/game-core/game-rooms.service';
 import { GameRuntimeService } from '@modules/game-core/game-runtime.service';
 import type { GameSessionsService } from '@modules/game-core/game-sessions.service';
+import { GameStateService } from '@modules/game-core/game-state.service';
 import { GameTokensService } from '@modules/game-core/game-tokens.service';
 import type { UsersService } from '@modules/users/users.service';
 import {
@@ -20,15 +21,19 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { fakeTransactionalEm } from '@test/fakes/fake-transactional-em';
 import {
+  GameListScope,
   GameMode,
   GameServerEvent,
   GameSessionStatus,
   ParticipantRole,
   Plan,
   PokerAction,
+  SortOrder,
   type GameConfig,
   type GameSnapshot,
+  type ListMyGamesQuery,
 } from '@tokenizer/shared/types';
 
 // @CreateRequestContext() insists on a real `MikroORM` instance; neuter it so
@@ -77,8 +82,10 @@ function persistedSession(
     status: GameSessionStatus.Lobby,
     closedAt: null as Nullable<Date>,
     lastActivityAt: new Date(),
+    runtimeState: null,
     config: defaultConfigFor(GameMode.Poker),
     owner: { uuid: OWNER_UUID, plan: Plan.Free },
+    createdAt: new Date('2026-12-01T10:00:00Z'),
     participants: { getItems: () => rows },
     ...overrides,
   };
@@ -94,6 +101,13 @@ function persistedSession(
   return session as unknown as GameSession;
 }
 
+function handOf(snapshot: GameSnapshot) {
+  if (snapshot.mode !== GameMode.Poker || !snapshot.currentHand) {
+    throw new Error('Expected a poker hand in progress');
+  }
+  return snapshot.currentHand;
+}
+
 describe('GameRoomsService', () => {
   let rows: GameParticipant[];
   let session: GameSession;
@@ -103,25 +117,32 @@ describe('GameRoomsService', () => {
     claim: jest.Mock;
     updateSeat: jest.Mock;
     syncBalances: jest.Mock;
-    touch: jest.Mock;
     setStatus: jest.Mock;
     close: jest.Mock;
     addParticipant: jest.Mock;
     setAvatar: jest.Mock;
+    listForUser: jest.Mock;
+    countActive: jest.Mock;
   };
   let users: {
     getUserByUuid: jest.Mock;
     findUserByUuid: jest.Mock;
+    findUsersByUuids: jest.Mock;
     buildAvatarUrl: jest.Mock;
   };
   let files: { create: jest.Mock; buildCachedSignedUrl: jest.Mock };
   let codes: {
     issue: jest.Mock;
+    heatUp: jest.Mock;
     resolve: jest.Mock;
     codeFor: jest.Mock;
+    isHot: jest.Mock;
     touch: jest.Mock;
     revoke: jest.Mock;
+    hotGames: jest.Mock;
   };
+  /** The table's temperature as Redis holds it: its code and last use. */
+  let hot: Nullable<{ lastUsedAt: number }>;
   let presence: {
     isRoomEmpty: jest.Mock;
     connectedParticipants: jest.Mock;
@@ -140,6 +161,9 @@ describe('GameRoomsService', () => {
   let runtime: GameRuntimeService;
   let service: GameRoomsService;
 
+  /** Whether the table is hot: its join code is stored. */
+  const isHot = () => hot !== null;
+
   beforeEach(() => {
     rows = seatRows();
     session = persistedSession(rows);
@@ -156,7 +180,6 @@ describe('GameRoomsService', () => {
         }),
       updateSeat: jest.fn().mockResolvedValue(undefined),
       syncBalances: jest.fn().mockResolvedValue(undefined),
-      touch: jest.fn().mockResolvedValue(undefined),
       setStatus: jest.fn().mockResolvedValue(session),
       close: jest
         .fn()
@@ -188,6 +211,12 @@ describe('GameRoomsService', () => {
             return Promise.resolve(row);
           },
         ),
+      listForUser: jest
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve({ items: [session], total: 1 }),
+        ),
+      countActive: jest.fn().mockResolvedValue(1),
       setAvatar: jest
         .fn()
         .mockImplementation((row: GameParticipant, avatar: Nullable<File>) => {
@@ -208,6 +237,7 @@ describe('GameRoomsService', () => {
         plan: Plan.Free,
       }),
       findUserByUuid: jest.fn().mockResolvedValue(null),
+      findUsersByUuids: jest.fn().mockResolvedValue([]),
       buildAvatarUrl: jest.fn().mockResolvedValue(null),
     };
     files = {
@@ -222,16 +252,39 @@ describe('GameRoomsService', () => {
           Promise.resolve(`https://storage.test/${file.uuid}`),
         ),
     };
+    hot = null;
     codes = {
-      issue: jest.fn().mockResolvedValue(JOIN_CODE),
+      issue: jest.fn().mockImplementation(() => {
+        hot = { lastUsedAt: Date.now() };
+        return Promise.resolve(JOIN_CODE);
+      }),
+      heatUp: jest.fn().mockImplementation(async () => {
+        if (await codes.touch(GAME_UUID)) return false;
+        await codes.issue(GAME_UUID);
+        return true;
+      }),
       resolve: jest.fn().mockResolvedValue(null),
-      codeFor: jest.fn().mockResolvedValue(JOIN_CODE),
-      touch: jest.fn().mockResolvedValue(undefined),
-      revoke: jest.fn().mockResolvedValue(undefined),
+      codeFor: jest
+        .fn()
+        .mockImplementation(() => Promise.resolve(hot ? JOIN_CODE : null)),
+      isHot: jest.fn().mockImplementation(() => Promise.resolve(hot !== null)),
+      touch: jest.fn().mockImplementation(() => {
+        if (hot) hot.lastUsedAt = Date.now();
+        return Promise.resolve(hot !== null);
+      }),
+      revoke: jest.fn().mockImplementation(() => {
+        hot = null;
+        return Promise.resolve();
+      }),
+      hotGames: jest
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve(hot ? [{ gameUuid: GAME_UUID, ...hot }] : []),
+        ),
     };
     presence = {
-      isRoomEmpty: jest.fn().mockReturnValue(true),
-      connectedParticipants: jest.fn().mockReturnValue(new Set<string>()),
+      isRoomEmpty: jest.fn().mockResolvedValue(true),
+      connectedParticipants: jest.fn().mockResolvedValue(new Set<string>()),
       broadcast: jest.fn(),
       closeRoom: jest.fn(),
     };
@@ -253,6 +306,11 @@ describe('GameRoomsService', () => {
       gameSessions as unknown as GameSessionsService,
       users as unknown as UsersService,
       runtime,
+      new GameStateService(
+        fakeTransactionalEm(),
+        gameSessions as unknown as GameSessionsService,
+        runtime,
+      ),
       codes as unknown as GameCodesService,
       presence as unknown as GamePresenceService,
       lifecycle as unknown as GameLifecycleService,
@@ -583,7 +641,8 @@ describe('GameRoomsService', () => {
           ...config,
           seating: { ...config.seating, allowExtraSeats: false },
         };
-        runtime.disposeSession(GAME_UUID);
+        // The game was stored before the host fixed the size: rebuild it.
+        (session as { runtimeState: unknown }).runtimeState = null;
         await service.ensureRoomOpen(GAME_UUID);
         await fillTheTable();
 
@@ -657,18 +716,18 @@ describe('GameRoomsService', () => {
       // The caller broadcasts the final snapshot into this very room; dropping
       // the sockets here would empty it before the message went out.
       expect(presence.closeRoom).not.toHaveBeenCalled();
-      expect(runtime.hasSession(GAME_UUID)).toBe(true);
       expect(lifecycle.scheduleRoomTeardown).toHaveBeenCalledWith(GAME_UUID);
     });
 
     it('reclaims the room when the last viewer closes the recap', async () => {
       await service.closeGame(GAME_UUID, hostSeat);
-      presence.isRoomEmpty.mockReturnValue(true);
+      presence.isRoomEmpty.mockResolvedValue(true);
+      lifecycle.scheduleRoomRelease.mockClear();
 
       await service.onPlayerDisconnected(GAME_UUID, hostSeat);
 
       expect(presence.closeRoom).toHaveBeenCalledWith(GAME_UUID);
-      expect(runtime.hasSession(GAME_UUID)).toBe(false);
+      expect(isHot()).toBe(false);
       // Nothing to abandon and nobody to tell: the table is already over.
       expect(lifecycle.scheduleRoomRelease).not.toHaveBeenCalled();
       expect(lifecycle.schedulePlayerDeparture).not.toHaveBeenCalled();
@@ -676,12 +735,11 @@ describe('GameRoomsService', () => {
 
     it('holds the recap open while somebody is still reading it', async () => {
       await service.closeGame(GAME_UUID, hostSeat);
-      presence.isRoomEmpty.mockReturnValue(false);
+      presence.isRoomEmpty.mockResolvedValue(false);
 
       await service.onPlayerDisconnected(GAME_UUID, hostSeat);
 
       expect(presence.closeRoom).not.toHaveBeenCalled();
-      expect(runtime.hasSession(GAME_UUID)).toBe(true);
     });
 
     it('reclaims the room from the backstop when nobody ever leaves', async () => {
@@ -690,20 +748,13 @@ describe('GameRoomsService', () => {
       await service.teardownClosedRoom(GAME_UUID);
 
       expect(presence.closeRoom).toHaveBeenCalledWith(GAME_UUID);
-      expect(runtime.hasSession(GAME_UUID)).toBe(false);
+      expect(isHot()).toBe(false);
     });
   });
 
   describe('a table won outright', () => {
     let hostSeat: string;
     let playerSeat: string;
-
-    const handOf = (snapshot: GameSnapshot) => {
-      if (snapshot.mode !== GameMode.Poker || !snapshot.currentHand) {
-        throw new Error('Expected a poker hand in progress');
-      }
-      return snapshot.currentHand;
-    };
 
     beforeEach(async () => {
       // Two stacks at the table, so a single all-in can leave only one.
@@ -759,7 +810,7 @@ describe('GameRoomsService', () => {
       expect(codes.revoke).toHaveBeenCalledWith(GAME_UUID);
       expect(lifecycle.scheduleRoomTeardown).toHaveBeenCalledWith(GAME_UUID);
       // The room stays up for the caller to tell the table it is over.
-      expect(runtime.hasSession(GAME_UUID)).toBe(true);
+      expect(presence.closeRoom).not.toHaveBeenCalled();
     });
 
     it('keeps the game going while two stacks still have chips', async () => {
@@ -776,7 +827,6 @@ describe('GameRoomsService', () => {
       );
 
       expect(snapshot.status).not.toBe(GameSessionStatus.Finished);
-      expect(runtime.isDecided(GAME_UUID)).toBe(false);
       expect(gameSessions.close).not.toHaveBeenCalled();
       expect(codes.revoke).not.toHaveBeenCalled();
     });
@@ -788,10 +838,13 @@ describe('GameRoomsService', () => {
         name: GAME_NAME,
         mode: GameMode.Poker,
       });
+      // Heating the table started its empty-room clock; start from a clean
+      // slate to see what a disconnection does.
+      lifecycle.scheduleRoomRelease.mockClear();
     });
 
     it('starts both clocks when the last socket of a room drops', async () => {
-      presence.isRoomEmpty.mockReturnValue(true);
+      presence.isRoomEmpty.mockResolvedValue(true);
 
       await service.onPlayerDisconnected(GAME_UUID, rows[0].uuid);
 
@@ -815,7 +868,7 @@ describe('GameRoomsService', () => {
     });
 
     it('starts only the player clock while others are still connected', async () => {
-      presence.isRoomEmpty.mockReturnValue(false);
+      presence.isRoomEmpty.mockResolvedValue(false);
 
       await service.onPlayerDisconnected(GAME_UUID, rows[0].uuid);
 
@@ -835,7 +888,7 @@ describe('GameRoomsService', () => {
     });
   });
 
-  describe('releaseEmptyRoom', () => {
+  describe('cooling down (releaseEmptyRoom)', () => {
     beforeEach(async () => {
       await service.createGame(OWNER_UUID, {
         name: GAME_NAME,
@@ -843,18 +896,40 @@ describe('GameRoomsService', () => {
       });
     });
 
-    it('drops the room without ending the game', async () => {
+    it('retires the code without touching the game', async () => {
       await service.releaseEmptyRoom(GAME_UUID);
 
-      expect(gameSessions.syncBalances).toHaveBeenCalled();
+      expect(isHot()).toBe(false);
       expect(presence.closeRoom).toHaveBeenCalledWith(GAME_UUID);
-      expect(runtime.hasSession(GAME_UUID)).toBe(false);
-      // An empty table is not a finished one: nothing is closed, and the code
-      // is left to lapse on its own TTL.
+      // The temperature is internal: the game, its status and its stored
+      // state are left as they were.
       expect(gameSessions.close).not.toHaveBeenCalled();
+      expect(gameSessions.setStatus).not.toHaveBeenCalled();
+      expect(gameSessions.syncBalances).not.toHaveBeenCalled();
       expect(session.status).toBe(GameSessionStatus.Lobby);
       expect(session.closedAt).toBeNull();
-      expect(codes.revoke).not.toHaveBeenCalled();
+      expect(session.runtimeState).not.toBeNull();
+    });
+
+    it('leaves a RUNNING game RUNNING', async () => {
+      await service.joinGame(GAME_UUID, { displayName: 'Bob' });
+      await service.startHand(GAME_UUID, rows[0].uuid);
+      session.status = GameSessionStatus.Running;
+      gameSessions.setStatus.mockClear();
+
+      await service.releaseEmptyRoom(GAME_UUID);
+
+      expect(session.status).toBe(GameSessionStatus.Running);
+      expect(gameSessions.setStatus).not.toHaveBeenCalled();
+    });
+
+    it('leaves a room somebody came back to while the job was queued', async () => {
+      presence.isRoomEmpty.mockResolvedValue(false);
+
+      await service.releaseEmptyRoom(GAME_UUID);
+
+      expect(isHot()).toBe(true);
+      expect(presence.closeRoom).not.toHaveBeenCalled();
     });
 
     it('tells nobody, because there is nobody left to tell', async () => {
@@ -865,38 +940,55 @@ describe('GameRoomsService', () => {
       expect(presence.broadcast).not.toHaveBeenCalled();
     });
 
-    it('re-opens the session from its rows when somebody comes back', async () => {
+    it('heats the table again, with a fresh code, on its next use', async () => {
       await service.releaseEmptyRoom(GAME_UUID);
-      // The code lapsed while the table stood empty.
-      codes.codeFor.mockResolvedValue(null);
       codes.issue.mockClear();
+      lifecycle.scheduleRoomRelease.mockClear();
 
       const snapshot = await service.ensureRoomOpen(GAME_UUID);
 
-      expect(runtime.hasSession(GAME_UUID)).toBe(true);
+      expect(isHot()).toBe(true);
+      expect(snapshot.joinCode).toBe(JOIN_CODE);
       expect(snapshot.participants).toHaveLength(rows.length);
       expect(codes.issue).toHaveBeenCalledWith(GAME_UUID);
+      // Nobody may be connected yet: the empty-room clock starts again.
+      expect(lifecycle.scheduleRoomRelease).toHaveBeenCalledWith(GAME_UUID);
     });
 
-    it('does nothing to a session that is already closed', async () => {
-      session.status = GameSessionStatus.Finished;
-      (session as { closedAt: Nullable<Date> }).closedAt = new Date();
-      gameSessions.syncBalances.mockClear();
+    it('slides the code of a table in use, without minting another', async () => {
+      codes.issue.mockClear();
+      lifecycle.scheduleRoomRelease.mockClear();
 
-      await service.releaseEmptyRoom(GAME_UUID);
+      await service.ensureRoomOpen(GAME_UUID);
 
-      expect(gameSessions.close).not.toHaveBeenCalled();
+      expect(codes.touch).toHaveBeenCalledWith(GAME_UUID);
+      expect(codes.issue).not.toHaveBeenCalled();
+      expect(lifecycle.scheduleRoomRelease).not.toHaveBeenCalled();
     });
 
-    it('shrugs off a session that no longer exists', async () => {
-      gameSessions.getGameSessionByUuid.mockRejectedValue(
-        new NotFoundException('Game session not found'),
+    it('resumes a hand in progress exactly where it stopped', async () => {
+      const player = await service.joinGame(GAME_UUID, { displayName: 'Bob' });
+      const hostSeat = rows[0].uuid;
+      await service.startHand(GAME_UUID, hostSeat);
+      const actor = handOf(await service.ensureRoomOpen(GAME_UUID)).betting
+        .activeParticipant!;
+      const before = handOf(
+        (
+          await service.submitAction(GAME_UUID, actor, {
+            action: PokerAction.Call,
+          })
+        ).snapshot,
       );
 
-      await expect(
-        service.releaseEmptyRoom(GAME_UUID),
-      ).resolves.toBeUndefined();
-      expect(runtime.hasSession(GAME_UUID)).toBe(false);
+      await service.releaseEmptyRoom(GAME_UUID);
+      const after = handOf(await service.ensureRoomOpen(GAME_UUID));
+
+      expect(after.id).toBe(before.id);
+      expect(after.pots).toEqual(before.pots);
+      expect(after.betting.activeParticipant).toBe(
+        before.betting.activeParticipant,
+      );
+      expect(player.participantId).toBeDefined();
     });
   });
 
@@ -910,33 +1002,277 @@ describe('GameRoomsService', () => {
 
     /** Older than the threshold the sweep measures silence against. */
     const wentQuietLongAgo = () => {
-      session.lastActivityAt = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      hot!.lastUsedAt = Date.now() - 2 * 60 * 60 * 1000;
     };
 
-    it('reclaims a room left open by a lost release job', async () => {
+    it('cools down a table left hot by a lost release job', async () => {
       wentQuietLongAgo();
-      presence.isRoomEmpty.mockReturnValue(true);
+      presence.isRoomEmpty.mockResolvedValue(true);
 
       await expect(service.sweepIdleRooms()).resolves.toBe(1);
-      expect(runtime.hasSession(GAME_UUID)).toBe(false);
-      // Reclaiming memory, not ending a game.
+      expect(isHot()).toBe(false);
+      // Cooling a table down, not ending a game.
       expect(gameSessions.close).not.toHaveBeenCalled();
       expect(session.closedAt).toBeNull();
     });
 
-    it('spares a room that looks idle but still has players in it', async () => {
+    it('keeps the code of a table with players in it, however idle', async () => {
       wentQuietLongAgo();
-      presence.isRoomEmpty.mockReturnValue(false);
+      presence.isRoomEmpty.mockResolvedValue(false);
+      codes.touch.mockClear();
 
       await expect(service.sweepIdleRooms()).resolves.toBe(0);
-      expect(runtime.hasSession(GAME_UUID)).toBe(true);
+      expect(isHot()).toBe(true);
+      expect(codes.touch).toHaveBeenCalledWith(GAME_UUID);
     });
 
     it('leaves a room that only just emptied to its grace period', async () => {
-      presence.isRoomEmpty.mockReturnValue(true);
+      presence.isRoomEmpty.mockResolvedValue(true);
+      lifecycle.scheduleRoomRelease.mockClear();
 
       await expect(service.sweepIdleRooms()).resolves.toBe(0);
-      expect(runtime.hasSession(GAME_UUID)).toBe(true);
+      expect(isHot()).toBe(true);
+      // …but makes sure that grace period is actually running.
+      expect(lifecycle.scheduleRoomRelease).toHaveBeenCalledWith(GAME_UUID);
+    });
+
+    it('forgets a table whose code expired on its own', async () => {
+      codes.isHot.mockResolvedValueOnce(false);
+
+      await expect(service.sweepIdleRooms()).resolves.toBe(0);
+      expect(codes.revoke).toHaveBeenCalledWith(GAME_UUID);
+      expect(presence.isRoomEmpty).not.toHaveBeenCalled();
+    });
+
+    it('tears down an ended table nobody is reading the recap of', async () => {
+      await service.closeGame(GAME_UUID, rows[0].uuid);
+      // Revoked on close, but still listed: say the removal from the set
+      // was lost.
+      hot = { lastUsedAt: Date.now() };
+      presence.isRoomEmpty.mockResolvedValue(true);
+
+      await expect(service.sweepIdleRooms()).resolves.toBe(1);
+      expect(isHot()).toBe(false);
+      expect(presence.closeRoom).toHaveBeenCalledWith(GAME_UUID);
+    });
+  });
+
+  describe('the games quota', () => {
+    it("hands the owner's plan limit to the creation", async () => {
+      await service.createGame(OWNER_UUID, {
+        name: GAME_NAME,
+        mode: GameMode.Poker,
+      });
+
+      expect(gameSessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({ uuid: OWNER_UUID }),
+        expect.anything(),
+        GAME_NAME,
+        3,
+      );
+    });
+
+    it('opens no table when the quota refuses the creation', async () => {
+      gameSessions.create.mockRejectedValue(
+        new ForbiddenException('Your plan allows 3 games at once'),
+      );
+
+      await expect(
+        service.createGame(OWNER_UUID, {
+          name: GAME_NAME,
+          mode: GameMode.Poker,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(codes.issue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('listMyGames', () => {
+    const query: ListMyGamesQuery = {
+      scope: GameListScope.Active,
+      offset: 0,
+      limit: 20,
+      order: SortOrder.Asc,
+    };
+
+    it('lists the games by status, with the quota they use', async () => {
+      rows[1].claimedBy = 'anon:someone';
+      rows[1].displayName = 'Bob';
+
+      const listed = await service.listMyGames(OWNER_UUID, query);
+
+      expect(gameSessions.listForUser).toHaveBeenCalledWith(OWNER_UUID, query);
+      expect(listed.total).toBe(1);
+      expect(listed.activeGames).toEqual({ count: 1, max: 3 });
+      const { players, ...item } = listed.items[0];
+      expect(item).toEqual({
+        id: GAME_UUID,
+        name: GAME_NAME,
+        mode: GameMode.Poker,
+        status: GameSessionStatus.Lobby,
+        owned: true,
+        seatCount: 4,
+        playerCount: 1,
+        createdAt: session.createdAt,
+        lastActivityAt: session.lastActivityAt,
+        closedAt: null,
+      });
+      expect(players).toMatchObject([
+        {
+          id: rows[1].uuid,
+          claimed: true,
+          displayName: 'Bob',
+          avatarUrl: null,
+        },
+        ...[0, 2, 3].map((index) => ({
+          id: rows[index].uuid,
+          claimed: false,
+          avatarUrl: null,
+        })),
+      ]);
+    });
+
+    it('previews the claimed seats before the free ones', async () => {
+      rows[3].claimedBy = 'anon:late';
+
+      const [item] = (await service.listMyGames(OWNER_UUID, query)).items;
+
+      expect(item.players.map((player) => player.id)).toEqual(
+        [3, 0, 1, 2].map((index) => rows[index].uuid),
+      );
+      expect(item.players.map((player) => player.claimed)).toEqual([
+        true,
+        false,
+        false,
+        false,
+      ]);
+    });
+
+    it('previews the first players, with their names and avatars', async () => {
+      const aliceUuid = '44444444-4444-4444-8444-444444444444';
+      const alice = {
+        uuid: aliceUuid,
+        displayName: 'Alice',
+        username: 'alice',
+      };
+      users.findUsersByUuids.mockResolvedValue([alice]);
+      users.buildAvatarUrl.mockResolvedValue('https://storage.test/alice');
+      rows.push(
+        ...seatRows().map((row, index) => ({ ...row, seatIndex: 4 + index })),
+      );
+      rows.forEach((row, index) => (row.claimedBy = `anon:${index}`));
+      rows[0].claimedBy = aliceUuid;
+      rows[2].displayName = 'Carol';
+      rows[2].avatar = {
+        load: () => Promise.resolve({ uuid: 'carol-avatar' } as File),
+      } as unknown as GameParticipant['avatar'];
+
+      const [item] = (await service.listMyGames(OWNER_UUID, query)).items;
+
+      expect(users.findUsersByUuids).toHaveBeenCalledWith(
+        expect.arrayContaining([aliceUuid]),
+      );
+      expect(item.playerCount).toBe(8);
+      expect(item.players.map((player) => player.id)).toEqual(
+        rows.slice(0, 4).map((row) => row.uuid),
+      );
+      expect(item.players[0]).toMatchObject({
+        displayName: 'Alice',
+        avatarUrl: 'https://storage.test/alice',
+      });
+      expect(item.players[2]).toMatchObject({
+        displayName: 'Carol',
+        avatarUrl: 'https://storage.test/carol-avatar',
+      });
+    });
+
+    it('marks a game the user only holds a seat in', async () => {
+      const listed = await service.listMyGames(
+        '33333333-3333-4333-8333-333333333333',
+        query,
+      );
+
+      expect(listed.items[0].owned).toBe(false);
+    });
+
+    it('reports no limit for a plan without one', async () => {
+      users.getUserByUuid.mockResolvedValue({
+        uuid: OWNER_UUID,
+        plan: Plan.Premium,
+      });
+
+      const listed = await service.listMyGames(OWNER_UUID, query);
+
+      expect(listed.activeGames.max).toBeNull();
+    });
+
+    it('never heats a table to list it', async () => {
+      await service.listMyGames(OWNER_UUID, query);
+
+      expect(codes.heatUp).not.toHaveBeenCalled();
+      expect(codes.issue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('abandonGame', () => {
+    beforeEach(async () => {
+      await service.createGame(OWNER_UUID, {
+        name: GAME_NAME,
+        mode: GameMode.Poker,
+      });
+    });
+
+    it('ends the game as ABANDONED and retires its code', async () => {
+      const item = await service.abandonGame(GAME_UUID, OWNER_UUID);
+
+      expect(gameSessions.close).toHaveBeenCalledWith(
+        session,
+        GameSessionStatus.Abandoned,
+      );
+      expect(item.status).toBe(GameSessionStatus.Abandoned);
+      expect(isHot()).toBe(false);
+      expect(lifecycle.scheduleRoomTeardown).toHaveBeenCalledWith(GAME_UUID);
+    });
+
+    it('gives the chips of a hand in progress back', async () => {
+      const guest = await service.joinGame(GAME_UUID, { displayName: 'Bob' });
+      await service.startHand(GAME_UUID, rows[0].uuid);
+      gameSessions.syncBalances.mockClear();
+
+      await service.abandonGame(GAME_UUID, OWNER_UUID);
+
+      const [[, balances]] = gameSessions.syncBalances.mock.calls as [
+        [GameSession, Map<string, number>],
+      ];
+      expect(balances.get(guest.participantId)).toBe(1000);
+      expect(balances.get(rows[0].uuid)).toBe(1000);
+    });
+
+    it('tells whoever is still at the table that it is over', async () => {
+      presence.isRoomEmpty.mockResolvedValue(false);
+
+      await service.abandonGame(GAME_UUID, OWNER_UUID);
+
+      expect(presence.broadcast).toHaveBeenCalledWith(
+        GAME_UUID,
+        GameServerEvent.SessionClosed,
+        expect.objectContaining({ status: GameSessionStatus.Abandoned }),
+      );
+    });
+
+    it('refuses anyone but the owner', async () => {
+      await expect(
+        service.abandonGame(GAME_UUID, '33333333-3333-4333-8333-333333333333'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(gameSessions.close).not.toHaveBeenCalled();
+    });
+
+    it('refuses a game that is already over', async () => {
+      await service.abandonGame(GAME_UUID, OWNER_UUID);
+
+      await expect(service.abandonGame(GAME_UUID, OWNER_UUID)).rejects.toThrow(
+        BadRequestException,
+      );
     });
   });
 
@@ -992,7 +1328,9 @@ describe('GameRoomsService', () => {
         before.participants.find((p) => p.id === participantId)?.connected,
       ).toBe(false);
 
-      presence.connectedParticipants.mockReturnValue(new Set([participantId]));
+      presence.connectedParticipants.mockResolvedValue(
+        new Set([participantId]),
+      );
       const after = await service.ensureRoomOpen(GAME_UUID);
 
       const host = after.participants.find((p) => p.id === participantId);

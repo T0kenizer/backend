@@ -5,6 +5,11 @@ import type {
   UpdateSeatParams,
 } from '@modules/game-core/game-core.types';
 import { Participant } from '@modules/game-core/runtime/participant';
+import {
+  RUNTIME_STATE_FORMAT,
+  type GameSessionState,
+  type ParticipantState,
+} from '@modules/game-core/runtime/runtime.state';
 import { BadRequestException } from '@nestjs/common';
 import {
   MAX_SEATS,
@@ -42,6 +47,43 @@ export abstract class GameSession<TConfig extends GameConfig = GameConfig> {
       seats.map((seat) => [seat.id, new Participant(seat)]),
     );
   }
+
+  protected static restoreBase<T extends GameSession>(
+    target: T,
+    state: GameSessionState,
+  ): T {
+    Object.assign(target, {
+      id: state.id,
+      status: state.status,
+      config: state.config,
+      ownerUuid: state.ownerUuid,
+      participants: new Map(
+        state.participants.map((seat) => [
+          seat.id,
+          Participant.fromState(seat),
+        ]),
+      ),
+    });
+    return target;
+  }
+
+  protected baseState(): {
+    format: typeof RUNTIME_STATE_FORMAT;
+    id: string;
+    status: GameSessionStatus;
+    ownerUuid: string;
+    participants: ParticipantState[];
+  } {
+    return {
+      format: RUNTIME_STATE_FORMAT,
+      id: this.id,
+      status: this.status,
+      ownerUuid: this.ownerUuid,
+      participants: this.seats.map((seat) => seat.toState()),
+    };
+  }
+
+  abstract toState(): GameSessionState;
 
   abstract get dealInProgress(): boolean;
 

@@ -12,8 +12,10 @@ import { MailModule } from '@modules/mail/mail.module';
 import { OffersModule } from '@modules/offers/offers.module';
 import { PasswordResetsModule } from '@modules/password-resets/password-resets.module';
 import { PlansModule } from '@modules/plans/plans.module';
+import { RedisThrottlerStorage } from '@modules/redis/redis-throttler.storage';
 import { RedisModule } from '@modules/redis/redis.module';
 import { RedisQueueService } from '@modules/redis/services/redis-queue.service';
+import { RedisService } from '@modules/redis/services/redis.service';
 import { SessionsModule } from '@modules/sessions/sessions.module';
 import { isStripeEnabled } from '@modules/stripe/stripe.utils';
 import { SubscriptionsModule } from '@modules/subscriptions/subscriptions.module';
@@ -46,7 +48,14 @@ import { ZodSerializerInterceptor } from 'nestjs-zod';
         autoLoadEntities: true,
       }),
     }),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
+    ThrottlerModule.forRootAsync({
+      imports: [RedisModule],
+      inject: [RedisService],
+      useFactory: (redis: RedisService) => ({
+        throttlers: [{ ttl: 60_000, limit: 120 }],
+        storage: new RedisThrottlerStorage(redis),
+      }),
+    }),
     CommandsModule,
     ConfigModule,
     MailModule,
