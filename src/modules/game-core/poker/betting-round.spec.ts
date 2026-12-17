@@ -78,4 +78,65 @@ describe(BettingRound.name, () => {
       expect(betting.committedBy('b')).toBe(0);
     });
   });
+
+  describe('turn order', () => {
+    it('should go round the table and close once everyone has acted', () => {
+      const order = seats(100, 100, 100);
+      const betting = round(order);
+
+      pass(betting);
+      expect(betting.actor).toBe(order[1]);
+      pass(betting);
+      expect(betting.actor).toBe(order[2]);
+      pass(betting);
+
+      expect(betting.closed).toBe(true);
+    });
+
+    it('should wrap around from the last seat', () => {
+      const order = seats(100, 100, 100);
+      const betting = round(order, { firstToActIndex: 2 });
+
+      pass(betting);
+
+      expect(betting.actor).toBe(order[0]);
+    });
+
+    it('should skip a seat that folded mid-round', () => {
+      const order = seats(100, 100, 100);
+      const betting = round(order);
+
+      order[1].status = ParticipantStatus.Folded;
+      betting.retire(order[1].id);
+      pass(betting);
+
+      expect(betting.actor).toBe(order[2]);
+    });
+
+    it('should preview the next actor without moving', () => {
+      const order = seats(100, 100, 100);
+      const betting = round(order);
+
+      expect(betting.nextActor).toBe(order[1]);
+      expect(betting.actor).toBe(order[0]);
+    });
+
+    it('should preview nobody when the actor is the last one owed', () => {
+      const order = seats(100, 100);
+      const betting = round(order);
+      betting.settle('b');
+
+      expect(betting.nextActor).toBeNull();
+    });
+
+    it('should stop on close and ignore later advances', () => {
+      const betting = round(seats(100, 100));
+
+      betting.close();
+      betting.advance();
+
+      expect(betting.closed).toBe(true);
+      expect(betting.nextActor).toBeNull();
+    });
+  });
 });
