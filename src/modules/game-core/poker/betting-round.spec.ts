@@ -172,4 +172,72 @@ describe(BettingRound.name, () => {
       expect(betting.committedBy('a')).toBe(25);
     });
   });
+
+  describe('raiseTo', () => {
+    it('should raise the bet, the minimum and the raise count', () => {
+      const betting = round(seats(100, 100), { currentBet: 10 });
+
+      betting.raiseTo(40);
+
+      expect(betting.currentBet).toBe(40);
+      expect(betting.lastRaiseSize).toBe(30);
+      expect(betting.minRaiseTo).toBe(70);
+      expect(betting.raiseCount).toBe(2);
+    });
+
+    it('should reopen the action for everyone who already acted', () => {
+      const order = seats(100, 100, 100);
+      const betting = round(order);
+      pass(betting);
+      pass(betting);
+
+      betting.raiseTo(30);
+      betting.settle('c');
+      betting.advance();
+
+      expect(betting.actor).toBe(order[0]);
+      expect(betting.closed).toBe(false);
+    });
+
+    it('should not let a seat re-raise after a short all-in raise', () => {
+      // a bets 20; b calls; c shoves for 25 (a raise of 5, under the 20 minimum).
+      const order = seats(100, 100, 100);
+      const betting = round(order, { minimumRaiseSize: 10 });
+      betting.raiseTo(20);
+      pass(betting);
+      pass(betting);
+
+      betting.raiseTo(25);
+
+      expect(betting.canRaise('a')).toBe(false);
+      expect(betting.canRaise('b')).toBe(false);
+      expect(betting.lastRaiseSize).toBe(20);
+    });
+
+    it('should reopen raising after a full raise', () => {
+      const order = seats(100, 100, 100);
+      const betting = round(order, { minimumRaiseSize: 10 });
+      betting.raiseTo(20);
+      pass(betting);
+      pass(betting);
+      betting.raiseTo(25);
+
+      betting.raiseTo(60);
+
+      expect(betting.canRaise('a')).toBe(true);
+      expect(betting.canRaise('b')).toBe(true);
+    });
+
+    it('should not owe an action to a seat that is all in', () => {
+      const order = seats(100, 10, 100);
+      const betting = round(order);
+      betting.commit(order[1], 10);
+
+      betting.raiseTo(50);
+      betting.settle('a');
+      betting.advance();
+
+      expect(betting.actor).toBe(order[2]);
+    });
+  });
 });
