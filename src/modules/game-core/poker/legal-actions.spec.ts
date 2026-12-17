@@ -1,4 +1,6 @@
 import {
+  FIXED_LIMIT_MAX_RAISES,
+  fixedLimitIncrement,
   legalActionsFor,
   type BettingContext,
 } from '@modules/game-core/poker/legal-actions';
@@ -157,5 +159,61 @@ describe('legalActionsFor', () => {
         max: 10,
       });
     });
+  });
+
+  describe('fixed limit', () => {
+    const fixed = (overrides: Partial<BettingContext> = {}) =>
+      ctx({ rules: rules(BettingStructure.FixedLimit), ...overrides });
+
+    it('should bet the small increment on the early streets', () => {
+      expect(byAction(fixed({ street: Street.Preflop })).BET).toMatchObject({
+        min: 10,
+        max: 10,
+      });
+      expect(byAction(fixed({ street: Street.Flop })).BET).toMatchObject({
+        min: 10,
+        max: 10,
+      });
+    });
+
+    it('should bet the big increment on the late streets', () => {
+      expect(byAction(fixed({ street: Street.Turn })).BET).toMatchObject({
+        min: 20,
+        max: 20,
+      });
+      expect(byAction(fixed({ street: Street.River })).BET).toMatchObject({
+        min: 20,
+        max: 20,
+      });
+    });
+
+    it('should raise by exactly one increment', () => {
+      expect(
+        byAction(fixed({ street: Street.Turn, currentBet: 20 })).RAISE,
+      ).toMatchObject({ min: 40, max: 40 });
+    });
+
+    it('should stop raises once the cap is reached', () => {
+      const actions = kinds(
+        fixed({ currentBet: 40, raiseCount: FIXED_LIMIT_MAX_RAISES }),
+      );
+
+      expect(actions).toEqual([PokerAction.Fold, PokerAction.Call]);
+    });
+
+    it('should never offer an all in action', () => {
+      expect(kinds(fixed({ currentBet: 10 }))).not.toContain(PokerAction.AllIn);
+    });
+  });
+});
+
+describe('fixedLimitIncrement', () => {
+  it.each([
+    [Street.Preflop, 10],
+    [Street.Flop, 10],
+    [Street.Turn, 20],
+    [Street.River, 20],
+  ])('should be %s → %i with a big blind of 10', (street, increment) => {
+    expect(fixedLimitIncrement(rules(), street)).toBe(increment);
   });
 });
