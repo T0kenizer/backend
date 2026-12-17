@@ -1,6 +1,7 @@
 import { Hand } from '@modules/game-core/poker/hand';
 import { GameSession } from '@modules/game-core/runtime/game-session';
 import type { Participant } from '@modules/game-core/runtime/participant';
+import type { PokerSessionState } from '@modules/game-core/runtime/runtime.state';
 import { BadRequestException } from '@nestjs/common';
 import { MIN_SEATS } from '@tokenizer/shared/constants/games.constants';
 import {
@@ -15,6 +16,33 @@ export class PokerSession extends GameSession<PokerGameConfig> {
   handsPlayed = 0;
 
   private lastButtonSeatIndex: Nullable<number> = null;
+
+  static fromState(state: PokerSessionState): PokerSession {
+    const session = GameSession.restoreBase(
+      Object.create(PokerSession.prototype) as PokerSession,
+      state,
+    );
+    session.currentHand = state.currentHand
+      ? Hand.fromState(
+          state.currentHand,
+          session.participants,
+          state.config.rules,
+        )
+      : undefined;
+    session.handsPlayed = state.handsPlayed;
+    session.lastButtonSeatIndex = state.lastButtonSeatIndex;
+    return session;
+  }
+
+  toState(): PokerSessionState {
+    return {
+      ...this.baseState(),
+      config: this.config,
+      currentHand: this.currentHand?.toState() ?? null,
+      handsPlayed: this.handsPlayed,
+      lastButtonSeatIndex: this.lastButtonSeatIndex,
+    };
+  }
 
   get dealInProgress(): boolean {
     return (
@@ -31,11 +59,6 @@ export class PokerSession extends GameSession<PokerGameConfig> {
     return this.handsPlayed;
   }
 
-  /**
-   * Whether the game has been won: a hand has been played, none is running, and
-   * too few seats still hold chips to deal the next one. The last stack
-   * standing takes the table, so there is nothing left for the host to decide.
-   */
   get isDecided(): boolean {
     return (
       this.status === GameSessionStatus.Running &&

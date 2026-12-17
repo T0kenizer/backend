@@ -1,4 +1,8 @@
 import type { Participant } from '@modules/game-core/runtime/participant';
+import {
+  seatsById,
+  type RoundState,
+} from '@modules/game-core/runtime/runtime.state';
 import type { ActionParams } from '@modules/game-core/sandbox/action';
 import { Action } from '@modules/game-core/sandbox/action';
 import { Pot } from '@modules/game-core/sandbox/pot';
@@ -34,6 +38,40 @@ export class Round {
       config.actionCatalog,
       orderedParticipants,
     );
+  }
+
+  static fromState(
+    state: RoundState,
+    config: SandboxGameConfig,
+    seats: ReadonlyMap<string, Participant>,
+  ): Round {
+    const round = Object.create(Round.prototype) as Round;
+    Object.assign(round, {
+      id: state.id,
+      status: state.status,
+      pots: state.pots.map((pot) => Pot.fromState(pot)),
+      turnState: TurnState.fromState(
+        state.turnState,
+        config.turnPolicy,
+        config.actionCatalog,
+        seats,
+      ),
+      actionLog: state.actionLog.map((action) => Action.fromState(action)),
+      config,
+      participants: seatsById(seats, state.participants),
+    });
+    return round;
+  }
+
+  toState(): RoundState {
+    return {
+      id: this.id,
+      status: this.status,
+      pots: this.pots.map((pot) => pot.toState()),
+      turnState: this.turnState.toState(),
+      actionLog: this.actionLog.map((action) => action.toState()),
+      participants: this.participants.map((seat) => seat.id),
+    };
   }
 
   applyForcedBets(): void {
