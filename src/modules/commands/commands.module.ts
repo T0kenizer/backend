@@ -1,3 +1,4 @@
+import { CreateE2eUserCommand } from '@commands/create-e2e-user.command';
 import { CreateSuperUserCommand } from '@commands/create-superuser.command';
 import { StripeCommandsModule } from '@commands/stripe-commands.module';
 import { isStripeEnabled } from '@modules/stripe/stripe.utils';
@@ -10,6 +11,6 @@ import { ConditionalModule } from '@nestjs/config';
     UsersModule,
     ConditionalModule.registerWhen(StripeCommandsModule, isStripeEnabled),
   ],
-  providers: [CreateSuperUserCommand],
+  providers: [CreateSuperUserCommand, CreateE2eUserCommand],
 })
 export class CommandsModule {}

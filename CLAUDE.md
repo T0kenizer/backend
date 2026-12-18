@@ -84,7 +84,7 @@ Commits go through husky + lint-staged (Prettier then ESLint on staged files). N
   - `GameRoomsService` orchestrates all of the above: runtime work inside `withRoom`, then the slow snapshot decoration (accounts, avatars, presence) and the broadcasts after the lock is released. Socket rooms are keyed **exclusively by session uuid**, never by the code.
   - `test/multi-instance.e2e-spec.ts` boots two app instances on the same Postgres and Redis and plays a table across them (cross-instance join, broadcasts, presence, simultaneous moves, cool-down and exact resume). It is the only proof of the row locking: unit tests fake the transaction (`test/fakes/fake-transactional-em.ts`).
 
-- `commands/` — `nest-commander` CLI commands (`create-superuser`, `stripe-sync`). Entry point is `src/cli.ts`. `stripe-sync` lives in `StripeCommandsModule`, registered only when Stripe is enabled.
+- `commands/` — `nest-commander` CLI commands (`create-superuser`, `create-e2e-user`, `stripe-sync`). Entry point is `src/cli.ts`. `create-e2e-user` gets or creates an `e2e-*` account with the known password `E2E_PASSWORD`, for the e2e skills of the infra repo; it refuses to run in production. `stripe-sync` lives in `StripeCommandsModule`, registered only when Stripe is enabled.
 - `health.controller.ts` — `GET /health` (liveness) and `GET /health/ready` (readiness: pings Postgres and the three Redis clients with a 1s timeout).
 
 **Cross-cutting** (outside `src/modules/`):
